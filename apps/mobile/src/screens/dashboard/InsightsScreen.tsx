@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, View } from 'react-native'
-import { useFocusEffect } from '@react-navigation/native'
-import Svg, { Circle, Path, Polyline, Text as Caption } from 'react-native-svg'
+import React, { useContext, useMemo, useState } from 'react'
+import { ActivityIndicator, Pressable, View } from 'react-native'
+import { ChevronLeft, ChevronRight } from 'lucide-react-native'
+import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg'
 import { useAuth } from '../../hooks/useauth'
 import { useTheme } from '../../theme/ThemeContext'
-import { fonts, YELLOW } from '../../theme/color'
-import { analyticsAPI } from '../../services/api'
+import { YELLOW } from '../../theme/color'
 import { money, signed } from '../../data'
+import { spendingReport, shiftMonth, type SpendingPoint } from '../../services/insights'
 import {
   Action,
   Bar,
@@ -14,339 +14,243 @@ import {
   Heading,
   Hero,
   Label,
+  LedgerView,
   Page,
   Pills,
   layout,
 } from '../../components/Design'
-const periods = ['daily', 'weekly', 'monthly'] as const
-type Period = (typeof periods)[number]
-const capitalize = (v: string) => v.charAt(0).toUpperCase() + v.slice(1).toLowerCase()
-export default function InsightsScreen() {
-  const { tools, revision } = useAuth()
+
+const periods = ['Daily', 'Monthly'] as const
+const top = 12
+const baseline = 164
+const height = baseline + 38
+
+function tickLabel(rupees: number) {
+  for (const [unit, suffix] of [
+    [1e7, 'Cr'],
+    [1e5, 'L'],
+    [1e3, 'k'],
+  ] as const) {
+    if (rupees >= unit) return `₹${Number((rupees / unit).toFixed(2))}${suffix}`
+  }
+  return `₹${rupees}`
+}
+
+function SpendingChart({ points }: { points: SpendingPoint[] }) {
   const { colors } = useTheme()
-  const [loading, setLoading] = useState(true)
-  const [summary, setSummary] = useState<any>(null)
-  const [period, setPeriod] = useState<Period>('daily')
-  const [daily, setDaily] = useState<any[]>([])
-  const [weekly, setWeekly] = useState<any[]>([])
-  const [monthly, setMonthly] = useState<any[]>([])
-  const [categories, setCategories] = useState<any[]>([])
-  const [selectedPoint, setSelectedPoint] = useState<any>(null)
-
-  // Category specific states for Dashboard
-  const [catPeriod, setCatPeriod] = useState<Period>('monthly')
-  const [catDate, setCatDate] = useState<Date>(new Date())
-  const [catLoading, setCatLoading] = useState(false)
-
-  useEffect(() => {
-    setSelectedPoint(null)
-  }, [period])
-
-  const goPrevCatPeriod = () => {
-    const nextDate = new Date(catDate)
-    if (catPeriod === 'daily') {
-      nextDate.setDate(nextDate.getDate() - 1)
-    } else if (catPeriod === 'weekly') {
-      nextDate.setDate(nextDate.getDate() - 7)
-    } else {
-      nextDate.setMonth(nextDate.getMonth() - 1)
-    }
-    setCatDate(nextDate)
-  }
-
-  const goNextCatPeriod = () => {
-    const nextDate = new Date(catDate)
-    if (catPeriod === 'daily') {
-      nextDate.setDate(nextDate.getDate() + 1)
-    } else if (catPeriod === 'weekly') {
-      nextDate.setDate(nextDate.getDate() + 7)
-    } else {
-      nextDate.setMonth(nextDate.getMonth() + 1)
-    }
-    if (nextDate.getTime() > new Date().getTime()) {
-      setCatDate(new Date())
-    } else {
-      setCatDate(nextDate)
-    }
-  }
-
-  const isCurrentCatPeriod = () => {
-    const today = new Date()
-    if (catPeriod === 'daily') {
-      return (
-        catDate.getFullYear() === today.getFullYear() &&
-        catDate.getMonth() === today.getMonth() &&
-        catDate.getDate() === today.getDate()
-      )
-    } else if (catPeriod === 'weekly') {
-      const getStartOfWeek = (d: Date) => {
-        const day = d.getDay()
-        const diff = d.getDate() - day + (day === 0 ? -6 : 1)
-        const res = new Date(d)
-        res.setDate(diff)
-        res.setHours(0, 0, 0, 0)
-        return res
-      }
-      return getStartOfWeek(catDate).getTime() >= getStartOfWeek(today).getTime()
-    } else {
-      return catDate.getFullYear() === today.getFullYear() && catDate.getMonth() === today.getMonth()
-    }
-  }
-
-  const getCatPeriodLabel = () => {
-    if (catPeriod === 'daily') {
-      return catDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-    } else if (catPeriod === 'weekly') {
-      const day = catDate.getDay()
-      const diff = catDate.getDate() - day + (day === 0 ? -6 : 1)
-      const start = new Date(catDate)
-      start.setDate(diff)
-      const end = new Date(start)
-      end.setDate(start.getDate() + 6)
-      const fmt = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-      return `${fmt(start)} - ${fmt(end)}`
-    } else {
-      return catDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
-    }
-  }
-
-  const fetchDashboardData = async () => {
-    try {
-      setLoading(true)
-      const nowVal = new Date()
-      const localDateStr = `${nowVal.getFullYear()}-${String(nowVal.getMonth() + 1).padStart(2, '0')}-${String(nowVal.getDate()).padStart(2, '0')}`
-
-      const [summaryRes, dailyRes, weeklyRes, monthlyRes] = await Promise.all([
-        analyticsAPI.summary().catch(() => ({ data: { data: null } })),
-        analyticsAPI
-          .daily(nowVal.getFullYear(), nowVal.getMonth() + 1, localDateStr)
-          .catch(() => ({ data: { data: [] } })),
-        analyticsAPI
-          .weekly(nowVal.getFullYear(), nowVal.getMonth() + 1)
-          .catch(() => ({ data: { data: [] } })),
-        analyticsAPI.monthly().catch(() => ({ data: { data: [] } })),
-      ])
-
-      setSummary(summaryRes.data.data)
-      setDaily(dailyRes.data.data || [])
-      setWeekly(weeklyRes.data.data || [])
-      setMonthly(monthlyRes.data.data || [])
-    } catch (error) {
-      console.error('Error loading dashboard data:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const loadCategories = async (p: Period, dateObj: Date) => {
-    try {
-      setCatLoading(true)
-      const dateStr = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`
-      const res = await analyticsAPI.categories(undefined, p, dateStr)
-      setCategories(res.data.data || [])
-    } catch (err) {
-      console.error('Error loading category analytics:', err)
-    } finally {
-      setCatLoading(false)
-    }
-  }
-
-  useFocusEffect(
-    useCallback(() => {
-      fetchDashboardData()
-      loadCategories(catPeriod, catDate)
-    }, [catPeriod, catDate, revision]),
+  const [width, setWidth] = useState(0)
+  const [selected, select] = useState<number | null>(null)
+  const peak = Math.max(4, ...points.map((p) => p.amount / 100))
+  const magnitude = 10 ** Math.floor(Math.log10(peak / 4))
+  const step = Math.ceil(peak / 4 / magnitude) * magnitude
+  const ticks = [0, 1, 2, 3, 4].map((n) => tickLabel(n * step))
+  // Equal gutters keep the plot itself centred. Native labels occupy separate
+  // boxes outside the drawing area, including on narrow Android screens.
+  const gutter = Math.max(34, ...ticks.map((label) => label.length * 7 + 12))
+  const span = Math.max(1, width - 2 * gutter)
+  const last = points.length - 1
+  const x = (i: number) => (last ? gutter + (i * span) / last : width / 2)
+  const y = (paise: number) => baseline - (paise / (step * 400)) * (baseline - top)
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i)} ${y(p.amount)}`).join(' ')
+  // Use the first and last dates, then choose evenly spaced interior ticks.
+  const gap = points[0].label.length > 2 ? 40 : 32
+  const stride = Math.max(1, Math.ceil((gap * last) / span))
+  const count = Math.min(6, Math.floor(last / stride) + 1)
+  const indices = Array.from({ length: count }, (_, i) =>
+    count === 1 ? 0 : Math.round((i * last) / (count - 1)),
   )
-
-  const thisMonth = summary?.thisMonth
-  const expense = thisMonth?.expense ?? 0
-  const income = thisMonth?.income ?? 0
-  const savings = income - expense
-  const expenseChange = summary?.expenseChange ?? 0
-
-  // Chart data — single "amount spent" series, matching design's area/line chart
-  const chartSource = period === 'daily' ? daily : period === 'weekly' ? weekly : monthly
-  const chartData = useMemo(
-    () =>
-      chartSource.map((d: any, i: number) => {
-        let label = ''
-        let fullLabel = ''
-        if (period === 'daily') {
-          if (d.date) {
-            const parts = d.date.split('-')
-            if (parts.length === 3) {
-              const day = parseInt(parts[2], 10)
-              label = String(day)
-
-              const year = parseInt(parts[0], 10)
-              const month = parseInt(parts[1], 10) - 1
-              const dateObj = new Date(year, month, day)
-              fullLabel = isNaN(dateObj.getTime())
-                ? d.date
-                : dateObj.toLocaleDateString('en-US', {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  })
-            }
-          }
-        } else if (period === 'weekly') {
-          label = d.label
-            ? d.label
-                .match(/\((\d+) .*?–(\d+)/)
-                ?.slice(1)
-                .join('–') || d.label.split(' (')[0]
-            : ''
-          fullLabel = d.label || ''
-        } else {
-          label = d.label || (d.month ? d.month.slice(5) : '')
-          fullLabel = d.label || d.month || ''
-        }
-        return {
-          value: (d.expense ?? 0) / 100,
-          label: label,
-          fullLabel: fullLabel,
-          index: i,
-        }
-      }),
-    [chartSource, period],
-  )
-  const top = Math.ceil(Math.max(1000, ...chartData.map((d) => d.value)) / 1000) * 1000
-  const x = (i: number) => 52 + (i * 270) / Math.max(1, chartData.length - 1)
-  const y = (v: number) => 160 - (v / top) * 140
-  const now = new Date()
-  const month = now.toLocaleString('en-IN', { month: 'long' })
-  const [width, setWidth] = useState(336)
-  function pointAt(position: number) {
-    const i = Math.round((((position * 336) / width - 52) * (chartData.length - 1)) / 270)
-    setSelectedPoint(chartData[i] ?? null)
+  function inspect(position: number) {
+    select(Math.min(last, Math.max(0, Math.round(((position - gutter) * last) / span))))
   }
+  const active = selected === null ? undefined : points[selected]
   return (
-    <Page>
-      <Heading>Insights</Heading>
-      <Hero label={'Net spending, ' + month} value={money(expense)} />
-      <Pills items={periods} selected={period} onSelect={setPeriod} format={capitalize} />
-      {loading && !summary ? (
-        <ActivityIndicator color={colors.primary} />
-      ) : (
-        <View
-          onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-          onStartShouldSetResponder={() => true}
-          onResponderGrant={(e) => pointAt(e.nativeEvent.locationX)}
-          onResponderMove={(e) => pointAt(e.nativeEvent.locationX)}
-          onResponderRelease={() => setSelectedPoint(null)}
-          onResponderTerminate={() => setSelectedPoint(null)}
-          accessibilityRole="image"
-          accessibilityLabel={
-            period +
-            ' spending, ' +
-            chartData.map((d) => d.fullLabel + ' ' + money(d.value * 100)).join(', ')
-          }
-        >
+    <View style={{ alignSelf: 'center', width: '100%', maxWidth: 540 }}>
+      <View
+        style={{ height }}
+        onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+        onStartShouldSetResponder={() => true}
+        onResponderGrant={(event) => inspect(event.nativeEvent.locationX)}
+        onResponderMove={(event) => inspect(event.nativeEvent.locationX)}
+        onResponderRelease={() => select(null)}
+        onResponderTerminate={() => select(null)}
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel={points.map((p) => `${p.date}: ${money(p.amount)}`).join(', ')}
+      >
+        {width > 0 && (
           <View pointerEvents="none">
-            <Svg viewBox="0 0 336 200" width="100%" height={(width * 200) / 336}>
-              {[0, 0.5, 1].map((f) => (
-                <React.Fragment key={f}>
-                  <Path d={`M48 ${y(top * f)}H326`} stroke={colors.muted} />
-                  <Caption
-                    x={42}
-                    y={y(top * f) + 4}
-                    fontFamily={fonts.body}
-                    fontSize={11}
-                    textAnchor="end"
-                    fill={colors.mutedForeground}
-                  >
-                    ₹{(top * f) / 1000}k
-                  </Caption>
-                </React.Fragment>
+            <Svg width={width} height={height}>
+              <Defs>
+                <LinearGradient id="spendingFill" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor={colors.primary} stopOpacity={0.22} />
+                  <Stop offset="1" stopColor={colors.primary} stopOpacity={0.02} />
+                </LinearGradient>
+              </Defs>
+              {ticks.map((_, i) => (
+                <Path
+                  key={i}
+                  d={`M${gutter} ${y(i * step * 100)}h${span}`}
+                  stroke={colors.border}
+                  strokeDasharray={i ? '4 5' : undefined}
+                />
               ))}
-              {!!chartData.length && (
-                <Polyline
-                  points={chartData.map((d, i) => x(i) + ',' + y(d.value)).join(' ')}
-                  fill="none"
+              {last > 0 && (
+                <>
+                  <Path d={`${line}V${baseline}H${gutter}Z`} fill="url(#spendingFill)" />
+                  <Path
+                    d={line}
+                    fill="none"
+                    stroke={colors.primary}
+                    strokeWidth={2.5}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                </>
+              )}
+              {selected !== null && (
+                <Path
+                  d={`M${x(selected)} ${top}V${baseline}`}
                   stroke={colors.primary}
-                  strokeWidth={3}
-                  strokeLinejoin="round"
+                  strokeDasharray="3 4"
                 />
               )}
-              {chartData.map((d, i) => (
-                <React.Fragment key={i}>
-                  <Circle
-                    cx={x(i)}
-                    cy={y(d.value)}
-                    r={4}
-                    fill={YELLOW}
-                    stroke={colors.primary}
-                    strokeWidth={2}
-                  />
-                  <Caption
-                    x={x(i)}
-                    y={178}
-                    textAnchor="middle"
-                    fontFamily={fonts.body}
-                    fontSize={11}
-                    fill={colors.mutedForeground}
-                  >
-                    {d.label}
-                  </Caption>
-                </React.Fragment>
-              ))}
-              <Caption
-                x={187}
-                y={196}
-                textAnchor="middle"
-                fontFamily={fonts.body}
-                fontSize={11}
-                fill={colors.mutedForeground}
-              >
-                {period === 'monthly' ? 'Month, ' + now.getFullYear() : 'Date, ' + month}
-              </Caption>
+              {points.map(
+                (point, i) =>
+                  (selected === i || last < 7 || point.amount > 0) && (
+                    <Circle
+                      key={point.date}
+                      cx={x(i)}
+                      cy={y(point.amount)}
+                      r={selected === i ? 5 : last < 7 ? 3.5 : 2}
+                      fill={selected === i || last < 7 ? YELLOW : colors.primary}
+                      stroke={colors.primary}
+                      strokeWidth={1.5}
+                    />
+                  ),
+              )}
             </Svg>
-          </View>
-          {selectedPoint && (
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                alignSelf: 'center',
-                top: '35%',
-                backgroundColor: colors.muted,
-                padding: 12,
-                borderRadius: 12,
-              }}
-            >
-              <Label>
-                {selectedPoint.fullLabel} · {money(selectedPoint.value * 100)}
+            {ticks.map((label, i) => (
+              <Label
+                key={i}
+                kind="small"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                maxFontSizeMultiplier={1.1}
+                style={{
+                  position: 'absolute',
+                  top: y(i * step * 100) - 8,
+                  left: 0,
+                  width: gutter - 9,
+                  textAlign: 'right',
+                  fontSize: 11,
+                  fontWeight: '400',
+                }}
+              >
+                {label}
               </Label>
-            </View>
-          )}
-        </View>
-      )}
+            ))}
+            {indices.map((i) => (
+              <Label
+                key={i}
+                kind="small"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                maxFontSizeMultiplier={1.1}
+                style={{
+                  position: 'absolute',
+                  top: baseline + 13,
+                  left: x(i) - gap / 2,
+                  width: gap,
+                  textAlign: 'center',
+                  fontSize: 12,
+                  fontWeight: '400',
+                }}
+              >
+                {points[i].label}
+              </Label>
+            ))}
+          </View>
+        )}
+      </View>
+      <Label kind="small" style={{ textAlign: 'center' }}>
+        {active ? `${active.date} · ${money(active.amount)}` : 'Hold and slide to see amounts'}
+      </Label>
+    </View>
+  )
+}
+
+export default function InsightsScreen() {
+  const { tools } = useAuth()
+  const { colors } = useTheme()
+  const data = useContext(LedgerView)
+  const [period, setPeriod] = useState<(typeof periods)[number]>('Daily')
+  const [selectedMonth, setMonth] = useState<string>()
+  const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10)
+  const current = today.slice(0, 7)
+  const month = selectedMonth ?? current
+  const daily = period === 'Daily'
+  const report = useMemo(
+    () => data && spendingReport(data.rows, today, daily ? month : undefined),
+    [data, today, daily, month],
+  )
+  if (!report)
+    return (
+      <Page>
+        <ActivityIndicator color={colors.primary} />
+      </Page>
+    )
+  const { points, categories, income, expense, change, range } = report
+  return (
+    <Page contentContainerStyle={{ gap: 22 }}>
+      <Heading>Insights</Heading>
+      <View style={layout.section}>
+        <Pills items={periods} selected={period} onSelect={setPeriod} />
+        {daily ? (
+          <View style={[layout.row, { justifyContent: 'center', gap: 16 }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Previous month"
+              style={layout.button}
+              onPress={() => setMonth(shiftMonth(month, -1))}
+            >
+              <ChevronLeft size={21} color={colors.primary} />
+            </Pressable>
+            <Label kind="bold" style={{ textAlign: 'center', minWidth: 138, flexShrink: 1 }}>
+              {range}
+            </Label>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Next month"
+              disabled={month >= current}
+              style={[layout.button, { opacity: month >= current ? 0.3 : 1 }]}
+              onPress={() => setMonth(shiftMonth(month, 1))}
+            >
+              <ChevronRight size={21} color={colors.primary} />
+            </Pressable>
+          </View>
+        ) : (
+          <Label kind="bold" style={{ textAlign: 'center', paddingVertical: 13 }}>
+            {range}
+          </Label>
+        )}
+      </View>
+      <Hero label="Net spending" value={money(expense)} />
+      <SpendingChart key={period + range} points={points} />
       <View style={layout.section}>
         <SectionTitle>Categories</SectionTitle>
-        {catLoading ? (
-          <ActivityIndicator color={colors.primary} />
-        ) : categories.length ? (
-          categories.map((c) => (
-            <React.Fragment key={c.category}>
+        {categories.length ? (
+          categories.map(([category, amount]) => (
+            <React.Fragment key={category}>
               <View style={layout.row}>
-                <Label>{capitalize(c.category)}</Label>
-                <Label kind="bold">{money(c.amount)}</Label>
+                <Label style={{ flexShrink: 1 }}>{category}</Label>
+                <Label kind="bold">{money(amount)}</Label>
               </View>
-              <Bar fraction={c.percentage / 100} />
+              <Bar fraction={amount / expense} />
             </React.Fragment>
           ))
         ) : (
           <Label kind="small">No spending for this period.</Label>
         )}
-        <View style={layout.row}>
-          <Action onPress={goPrevCatPeriod}>‹</Action>
-          <Label>{getCatPeriodLabel()}</Label>
-          <Action onPress={goNextCatPeriod} disabled={isCurrentCatPeriod()}>
-            ›
-          </Action>
-        </View>
-        <Pills items={periods} selected={catPeriod} onSelect={setCatPeriod} format={capitalize} />
       </View>
       <View style={[layout.card, { backgroundColor: colors.muted }]}>
         <View style={layout.row}>
@@ -355,9 +259,9 @@ export default function InsightsScreen() {
         </View>
         <View style={layout.row}>
           <Label>Savings</Label>
-          <Label kind="bold">{signed(savings)}</Label>
+          <Label kind="bold">{signed(income - expense)}</Label>
         </View>
-        <Label kind="small">Spending vs last month · {expenseChange}%</Label>
+        {change !== null && <Label kind="small">Spending vs previous month · {change}%</Label>}
         <Action onPress={() => tools('Insights')}>Spending details &amp; alerts ›</Action>
       </View>
     </Page>

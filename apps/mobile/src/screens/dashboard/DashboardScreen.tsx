@@ -359,11 +359,6 @@ export default function DashboardScreen({ navigation }: any) {
           {!dues.length && <Label>Nothing due</Label>}
         </View>
       </View>
-      <View style={[layout.row, { flexWrap: 'wrap' }]}>
-        <Action onPress={() => tools('SMS')}>Sync SMS</Action>
-        <Action onPress={() => navigation.navigate('Transactions')}>All payments ›</Action>
-        <Action onPress={() => tools('Add cash')}>Add cash</Action>
-      </View>
       <TransactionDetailModal
         visible={!!selected}
         transaction={selected}
