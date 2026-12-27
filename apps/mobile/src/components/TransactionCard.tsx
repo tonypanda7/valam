@@ -91,7 +91,7 @@ export default function TransactionCard({ transaction, onDelete, onPress }: Prop
         </Label>
       </View>
       <View style={[layout.col, { flex: 1 }]}>
-        <Label numberOfLines={1}>{name}</Label>
+        <Label>{name}</Label>
         <Label kind="small" numberOfLines={1}>
           {dateLabel} · {transaction.bankAccount?.bankName.split(' ')[0] ?? 'Unknown'}
         </Label>

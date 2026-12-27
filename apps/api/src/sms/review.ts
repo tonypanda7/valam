@@ -4,7 +4,7 @@ import { fail, lock, type Tx } from '../imports'
 import { entries, pendingAlerts } from '../schema'
 import { comparePayment } from '../reconcile'
 import { bankNameFor } from './banks'
-import { completeMerchant, foodMerchant } from '../merchant-label'
+import { longerName, foodMerchant } from '../merchant-label'
 
 type Payment = typeof pendingAlerts.$inferSelect.payment
 const statements = (memberId: string) =>
@@ -61,7 +61,7 @@ export async function saveAlert(
   if (match) {
     const full =
       match.payee && match.classification?.categorySource !== 'MANUAL'
-        ? completeMerchant([row.payee])(match.payee)
+        ? longerName(match.payee, row.payee)
         : match.payee
     await tx
       .update(entries)

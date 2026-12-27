@@ -208,7 +208,7 @@ function checkedResult(parsed: unknown, body: string) {
     if ('isTransaction' in parsed && parsed.isTransaction === false) return null
     throw Error('Invalid transaction result')
   }
-  const { amounts, balance, accountNumber, direction } = fields(body)
+  const { amounts, balance, accountNumber, direction, description } = fields(body)
   if (!Number.isSafeInteger(result.amount) || !amounts.includes(result.amount))
     throw Error('Amount does not match SMS')
   if (
@@ -217,6 +217,13 @@ function checkedResult(parsed: unknown, body: string) {
     !(direction === 'EXPENSE' && result.type === 'TRANSFER')
   )
     throw Error('Direction does not match SMS')
+  const short = result.description.toLowerCase()
+  if (
+    description &&
+    description.toLowerCase().startsWith(short) &&
+    description.length > short.length
+  )
+    result.description = description
   return { ...result, balance, accountNumber }
 }
 

@@ -70,7 +70,7 @@ export function fields(body: string) {
   ].filter((m) => !/\b(?:bank|a\/c|account|acct|card|xx+\d+)\b/i.test(m[2]))
   const party =
     candidates.find((m) => m[1].toLowerCase() === (credit ? 'from' : 'to')) ?? candidates[0]
-  const description = (upi?.[1] ?? remitter?.[1] ?? labelled?.[1] ?? party?.[2])
+  const description = (labelled?.[1] ?? upi?.[1] ?? remitter?.[1] ?? party?.[2])
     ?.trim()
     .replace(/[.\s]+$/, '')
     .slice(0, 120)

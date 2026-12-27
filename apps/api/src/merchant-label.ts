@@ -1,35 +1,104 @@
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { Tx } from './imports'
 import { entries } from './schema'
+import { bankFromIfsc, bankNameFor, bankNames } from './sms/banks'
 
-// A truncated business label must include part of the business descriptor.
-// A person's name alone is never enough to infer a merchant.
-const business =
-  /\s+(?:food court|restaurant|supermarket|pharmacy|hospital|medical store|petrol pump|electronics|bakery|coffee shop|departmental store|stationery|sweets|hotel|cafe)$/i
-const compact = (s: string) => s.toUpperCase().replace(/[\s.'’_-]+/g, '')
+type Evidence = { payee: string | null; merchant: string }
+type Label = string | Evidence | null | undefined
+const compact = (s: string) =>
+  s
+    .normalize('NFC')
+    .toUpperCase()
+    .replace(/[\s.'’_-]+/g, '')
+const institutions = [...bankNames].sort((a, b) => b.length - a.length)
 
-// Build only for this member and this source. No global aliases, fuzzy
-// spellings or invented suffixes. Conflicting completions stay unresolved.
-export function completeMerchant(labels: (string | null | undefined)[]) {
-  const candidates = new Map<string, Map<string, string>>()
-  for (const label of labels) {
-    if (!label) continue
-    const suffix = business.exec(label)
-    if (!suffix) continue
-    const stem = compact(label.slice(0, suffix.index))
-    const full = compact(label)
-    if (stem.length < 5 || !/^[\p{L}\p{M}]+$/u.test(full)) continue
-    for (let i = stem.length + 1; i < full.length; i++) {
-      const prefix = full.slice(0, i)
-      const options = candidates.get(prefix) ?? new Map<string, string>()
-      if (!options.has(full)) options.set(full, label)
-      candidates.set(prefix, options)
-    }
+// Read only the counterparty's routing fields, never the owner's account.
+function route(text: string) {
+  const parts = text.split('/').map((s) => s.trim().toLowerCase())
+  if (parts[0] !== 'upi') return {}
+  const bank = parts
+    .slice(4, 6)
+    .map((field) => {
+      if (/^[a-z]{4}$/.test(field)) return bankFromIfsc(field)
+      return institutions.find((name) => field.startsWith(name.toLowerCase()))
+    })
+    .find(Boolean)
+  const handle = parts.slice(4, 6).find((s) => /^[\w.-]+@[\w.-]+$/.test(s))
+  const fragment =
+    /^(dr|cr)$/.test(parts[1]) && /^[a-z][\w.-]{9,}$/.test(parts[5]) ? parts[5] : undefined
+  return { bank, handle, fragment, business: parts[1] === 'p2m' }
+}
+
+// Use the most complete printed name for an already-linked transaction.
+// This runs after reconciliation and never decides whether two payments match.
+export function longerName(current: string, other?: string | null) {
+  if (!other || bankNameFor(other)) return current
+  const a = compact(current),
+    b = compact(other)
+  return bankNameFor(current) || (b.length > a.length && b.startsWith(a)) ? other : current
+}
+
+// Local to one member and source. A longer name must continue the printed
+// prefix, not just share a first name. Conflicting continuations stay unresolved.
+export function completeMerchant(labels: Label[]) {
+  type Candidate = ReturnType<typeof route> & { name: string; key: string; first: number }
+  const groups = new Map<string, Candidate[]>()
+  for (const item of labels) {
+    const name = typeof item === 'string' ? item : item?.payee
+    if (!name || name.length > 120 || bankNameFor(name)) continue
+    const key = compact(name)
+    if (key.length < 6 || !/^[\p{L}\p{M}&\d]+$/u.test(key)) continue
+    const group = key.slice(0, 5)
+    const list = groups.get(group) ?? []
+    const routing = item && typeof item !== 'string' ? route(item.merchant) : {}
+    if (!list.some((c) => c.key === key && c.bank === routing.bank && c.handle === routing.handle))
+      list.push({ name, key, first: compact(name.split(/\s+/)[0]).length, ...routing })
+    groups.set(group, list)
   }
-  return (short: string) => {
-    if (business.test(short)) return short
-    const options = candidates.get(compact(short))
-    return options?.size === 1 ? [...options.values()][0] : short
+  function resolve(short: string, narration: string) {
+    const prefix = compact(short)
+    const { bank, handle } = route(narration)
+    const candidates = (groups.get(prefix.slice(0, 5)) ?? []).filter((c) => {
+      if (c.key.length <= prefix.length || !c.key.startsWith(prefix)) return false
+      if (handle && c.handle) return handle === c.handle
+      if (bank && c.bank && bank !== c.bank) return false
+      // Require evidence of the next word, not a bare first name.
+      const overlap = prefix.length - c.first
+      if (overlap < 1) return false
+      if (overlap === 1) return c.first >= 5 && !/^\S+\s+\S(?:\s|$)/.test(c.name)
+      return prefix.length >= 7 && (short.includes(' ') || (bank && bank === c.bank))
+    })
+    const longest = candidates.sort((a, b) => b.key.length - a.key.length)[0]
+    if (!longest || !candidates.every((c) => longest.key.startsWith(c.key))) return short
+    if (
+      prefix.length - longest.first === 1 &&
+      !(handle && handle === longest.handle) &&
+      !(bank && bank === longest.bank && longest.business) &&
+      !/^\S+\s+(?:food court|restaurant|supermarket|pharmacy|hospital|hotel|cafe|bakery|coffee shop|medical store|petrol pump|electronics|departmental store|stationery|sweets)$/i.test(
+        longest.name,
+      )
+    )
+      return short
+    return longest.name
+  }
+  // Some banks print the same shortened handle with different routing codes.
+  // Require the exact same printed name as well as the handle fragment.
+  const corroborated = new Map<string, Set<string>>()
+  for (const item of labels) {
+    if (!item || typeof item === 'string' || !item.payee) continue
+    const { fragment } = route(item.merchant)
+    if (!fragment) continue
+    const name = resolve(item.payee, item.merchant)
+    if (name === item.payee) continue
+    const key = `${fragment}:${compact(item.payee)}`
+    const options = corroborated.get(key) ?? new Set<string>()
+    options.add(name)
+    corroborated.set(key, options)
+  }
+  return (short: string, narration = '') => {
+    const { fragment } = route(narration)
+    const options = fragment && corroborated.get(`${fragment}:${compact(short)}`)
+    return options && options.size === 1 ? [...options][0] : resolve(short, narration)
   }
 }
 
@@ -37,24 +106,49 @@ export function foodMerchant(label: string) {
   return /\b(?:food court|restaurant|bakery|coffee shop|cafe)\b/i.test(label)
 }
 
-// A later statement or sync can supply a full label for earlier payments.
-// Keep the original narration, identity, user corrections and purpose notes.
+// Later evidence can fill in credits, debits and payments with purpose notes.
+// Only change a category when the earlier transaction was uncategorized.
 export async function enrichMerchants(
   tx: Tx,
   memberId: string,
   source: 'Statement' | 'SMS',
-  labels: string[],
+  labels: Label[],
 ) {
-  const full = labels.filter((label) => business.test(label))
-  if (!full.length) return
   const scope = and(eq(entries.memberId, memberId), eq(entries.source, source))
-  const prior = await tx.selectDistinct({ payee: entries.payee }).from(entries).where(scope)
-  const complete = completeMerchant([...full, ...prior.map((r) => r.payee)])
-  for (const { payee } of prior) {
-    if (!payee) continue
-    const name = complete(payee)
-    if (name === payee || !full.includes(name)) continue
-    const food = foodMerchant(name)
+  const prior = await tx
+    .select({
+      id: entries.id,
+      merchant: entries.merchant,
+      payee: entries.payee,
+      note: entries.note,
+      category: entries.category,
+      paise: entries.paise,
+      classification: entries.classification,
+    })
+    .from(entries)
+    .where(scope)
+  const complete = completeMerchant([...labels, ...prior])
+  const changes = new Map<string, { name: string; food: boolean; ids: string[] }>()
+  for (const row of prior) {
+    if (
+      !row.payee ||
+      row.classification?.categorySource === 'MANUAL' ||
+      !compact(row.merchant).includes(compact(row.payee))
+    )
+      continue
+    const name = complete(row.payee, row.merchant)
+    if (name === row.payee) continue
+    const food =
+      row.paise < 0 &&
+      !row.note &&
+      /^(other|unidentified)$/i.test(row.category) &&
+      foodMerchant(name)
+    const key = `${food}:${name}`
+    const change = changes.get(key) ?? { name, food, ids: [] }
+    change.ids.push(row.id)
+    changes.set(key, change)
+  }
+  for (const { name, food, ids } of changes.values()) {
     await tx
       .update(entries)
       .set({
@@ -66,15 +160,6 @@ export async function enrichMerchants(
             }
           : {}),
       })
-      .where(
-        and(
-          scope,
-          eq(entries.payee, payee),
-          isNull(entries.note),
-          sql`${entries.paise} < 0 and coalesce(${entries.classification}->>'categorySource','') <> 'MANUAL'`,
-          sql`lower(${entries.category}) in ('other','unidentified','food')`,
-          sql`strpos(lower(${entries.merchant}),lower(${payee})) > 0`,
-        ),
-      )
+      .where(and(scope, inArray(entries.id, ids)))
   }
 }

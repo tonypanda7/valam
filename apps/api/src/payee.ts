@@ -37,7 +37,7 @@ export function nameFragment(raw: string) {
 function usable(name: string) {
   return (
     name.length >= 2 &&
-    name.length <= 80 &&
+    name.length <= 120 &&
     !generic.test(name) &&
     !place.test(name) &&
     !bankNameFor(name) &&
@@ -59,7 +59,7 @@ export async function payeeNames(raw: string[], allowAI = true) {
     else if (
       allowAI &&
       name &&
-      name.length <= 80 &&
+      name.length <= 120 &&
       !bankNameFor(name) &&
       /^[\p{L}\p{M}\s.&'’+-]+$/u.test(name) &&
       !/\b(?:otp|password|account|bank|credit|debit|bal|balance|ref|spent|paid)\b/i.test(name)

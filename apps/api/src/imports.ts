@@ -12,7 +12,7 @@ import { comparePayment } from './reconcile'
 import { resolveBank } from './bank-accounts'
 import { payeeNames } from './payee'
 import { noteCategory, statementDetails } from './statement-details'
-import { completeMerchant, enrichMerchants, foodMerchant } from './merchant-label'
+import { completeMerchant, enrichMerchants, foodMerchant, longerName } from './merchant-label'
 
 export function day(d = new Date()) {
   return new Date(+d + 19800000).toISOString().slice(0, 10)
@@ -345,16 +345,15 @@ export class Imports {
         allowAI,
       )
       const prior = await db
-        .select({ payee: entries.payee })
+        .selectDistinct({ payee: entries.payee, merchant: entries.merchant })
         .from(entries)
         .where(and(eq(entries.memberId, memberId), eq(entries.source, 'Statement')))
-      const complete = completeMerchant([
-        ...prior.map((r) => r.payee),
-        ...records.map((r) => r.payee),
-      ])
+      const complete = completeMerchant([...prior, ...records])
       records.forEach((row, i) => {
         const name = names[i]
-        row.payee = name ? complete(name) : (identity.bank ?? bank?.name ?? `Bank ••${account}`)
+        row.payee = name
+          ? complete(name, row.merchant)
+          : (identity.bank ?? bank?.name ?? `Bank ••${account}`)
         if (row.paise < 0 && row.category === 'Other' && foodMerchant(row.payee))
           row.category = 'Food'
       })
@@ -502,7 +501,7 @@ export class Imports {
             if (
               prior.payee &&
               prior.classification?.categorySource !== 'MANUAL' &&
-              completeMerchant([row.payee])(prior.payee) !== prior.payee
+              longerName(prior.payee, row.payee) !== prior.payee
             ) {
               patch.payee = row.payee
               if (!prior.note && row.paise < 0 && foodMerchant(row.payee)) {
@@ -545,12 +544,7 @@ export class Imports {
           .insert(banks)
           .values({ memberId, suffix: account, name: 'Bank' })
           .onConflictDoNothing()
-      await enrichMerchants(
-        tx,
-        memberId,
-        'Statement',
-        records.map((r) => r.payee),
-      )
+      await enrichMerchants(tx, memberId, 'Statement', records)
       return { added, existing: used.size }
     })
   }
