@@ -92,5 +92,12 @@ export function isBankAlert(sender: string, body: string) {
       .replace(/-[A-Z]$/, ''),
   )
   const account = /\b(?:a\/c|acct|account|upi|imps|neft|rtgs|card|bank)\b/i.test(text)
-  return money && (movement || (known && account)) && (known || account)
+  // A transactional DLT suffix is also used by merchants and brokers. A
+  // payout notice is not evidence of a debit from the recipient's account.
+  if (!known) {
+    if (/\b(?:transferred|sent|paid|remitted|released)\s+to\s+your\s+(?:registered\s+)?(?:bank\s+)?(?:a\/c|account|acct)\b/i.test(text))
+      return false
+    return money && account && /\b(?:debited|credited|withdrawn|deposited|spent|dr|cr)\b/i.test(text)
+  }
+  return money && (movement || account)
 }

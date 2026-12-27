@@ -69,7 +69,7 @@ export const extractBankFromSender = (sender: string): string => {
     .replace(/^[A-Z]{2}-/i, '')
     .replace(/-[A-Z]$/i, '')
     .toUpperCase()
-  return SENDER_BANK_MAP[core] ?? (core || 'Unknown Bank')
+  return SENDER_BANK_MAP[core] ?? 'Unknown Bank'
 }
 
 export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
@@ -115,12 +115,12 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
             const sms = newSms.find((m) => m.smsId === smsId)!
             const deviceDate = new Date(sms.timeStamp)
             const { recordedAt: finalDate, timeSource } = postingTime(sms.smsBody, deviceDate)
-            const rawBankName = transaction.bankName ?? extractBankFromSender(sms.sender)
+            const rawBankName = extractBankFromSender(sms.sender)
 
             let bankAcc = null
             const bankName = normalizeBankName(rawBankName)
             const accountNumber = transaction.accountNumber?.replace(/\D/g, '').slice(-4) || '0000'
-            if (accountNumber) {
+            if (accountNumber !== '0000') {
               bankAcc = await prisma.bankAccount.findFirst({
                 where: { userId, bankName, accountNumber },
               })
@@ -134,7 +134,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                   lastSyncedAt: new Date(),
                 },
               })
-            } else {
+            } else if (accountNumber !== '0000') {
               // Same bank does not imply same account. Unknown suffixes need review.
               bankAcc = await prisma.bankAccount.create({
                 data: {
@@ -149,7 +149,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
             const savedTransaction = await prisma.transaction.create({
               data: {
                 userId,
-                bankAccountId: bankAcc.id,
+                bankAccountId: bankAcc?.id,
                 smsId,
                 reference: bankReference(sms.smsBody),
                 type: transaction.type,
@@ -164,7 +164,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                 source: 'SMS',
                 transactionHash: createTransactionHash(
                   userId,
-                  accountNumber,
+                  bankAcc?.suffix ?? accountNumber,
                   transaction.amount,
                   transaction.type,
                   finalDate,

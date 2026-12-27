@@ -325,6 +325,26 @@ try {
   assert.deepEqual([payment.paise, payment.account, payment.day, payment.timeSource], [-2000, '0843', '2026-07-19', 'bank'])
   assert.deepEqual([deposit.paise, deposit.account, deposit.day, deposit.timeSource], [25000, '862', '2026-11-27', 'date'])
   assert.equal(deposit.receivedAt, receipt.toISOString())
+  // The broker's payout notification and the bank's NEFT advice describe one credit.
+  const payout = 'Amount of Rs 24.45 transferred to your Bank A/C no. ending with 3862'
+  const neft = 'Amount of INR 24.45 has been credited to XXX821 on 17/10/2026 via NEFT by Sender DEMO BROKER LTD, Remitter A/c XXXX9824, Bal INR 120.50'
+  const notices = [payout, neft].map((smsBody, i) => ({
+    sender: i ? 'AD-CANBNK-S' : 'AD-BROKER-S', smsId: String(160+i), smsBody, timeStamp: +receipt,
+  }))
+  assert.equal(extractSms(payout).type, 'INCOME')
+  assert.equal(extractSms(neft).description, 'DEMO BROKER LTD')
+  assert.equal(extractSms('INR 45 debited to beneficiary A/c XX1234').accountNumber, null)
+  const result = await syncSmsForUser(second, notices)
+  assert.deepEqual([result.success, result.skipped], [1, 1])
+  const reconciled = await call('ledger', undefined, tokens[1])
+  const creditNotice = reconciled.rows.find(r => r.smsId === '161')
+  assert.deepEqual([creditNotice.account, creditNotice.paise], ['4821', 2445])
+  assert(!reconciled.accounts.some(a => ['0000','9824','821','3862'].includes(a.suffix)))
+  assert.equal((await syncSmsForUser(second, notices)).skipped, 2)
+  // Two matching suffixes cannot safely resolve an abbreviated mask.
+  await call('imports/account', { suffix: '5821', name: 'Canara Bank' }, tokens[1])
+  await syncSmsForUser(second, [{ ...notices[1], smsId: '162', smsBody: neft.replace('24.45', '31.00') }])
+  assert.equal((await call('ledger', undefined, tokens[1])).rows.find(r => r.smsId === '162').account, '821')
   console.log('PASS reconciliation, isolation, linked spending, multilingual totals, plans and forecast')
 } finally {
   for (const token of tokens) await call('account', undefined, token, 'DELETE')

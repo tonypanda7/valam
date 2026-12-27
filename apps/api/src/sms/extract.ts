@@ -2,6 +2,27 @@ import { paymentText } from './filter'
 import { parseDate } from '../statement-pdf'
 import type { ParesedTransaction } from './sarvamService'
 
+// Account labels can describe either party. Prefer the movement's subject,
+// and never use a later remitter/beneficiary field as the user's account.
+function ownAccount(text: string, direction: 'EXPENSE' | 'INCOME' | null) {
+  const candidates = text.matchAll(
+    /\b(?:(?:a\s*\/\s*c|acct|account|card)\b[ .:#-]*(?:(?:no|number)\b[ .:#-]*)?(?:ending(?: in| with)?\b[ .:#-]*)?[x*]*|[x*]{2,})(\d{2,18})\b/gi,
+  )
+  const possible = new Set<string>()
+  for (const m of candidates) {
+    const before = text.slice(0, m.index).trimEnd()
+    const after = text.slice(m.index + m[0].length)
+    if (/\b(?:remitter|sender|payer|payee|beneficiary|recipient|receiver)(?:['’]s)?(?: bank)?[. :\-]*$/i.test(before)) continue
+    if (direction === 'INCOME' && /\b(?:from|by)\s*(?:bank)?$/i.test(before)) continue
+    if (direction === 'EXPENSE' && /\b(?:to|into)\s*(?:bank)?$/i.test(before)) continue
+    const digits = m[1].slice(-4)
+    if (/\b(?:your|credited to|credited into|debited from)(?: (?:your )?bank)?$/i.test(before) ||
+      /^\s+(?:(?:has been|is|was)\s+)?(?:debited|credited|dr|cr)\b/i.test(after)) return digits
+    possible.add(digits)
+  }
+  return possible.size === 1 ? [...possible][0] : null
+}
+
 // Work in integer paise. Never use an available balance, limit or fee as
 // evidence for a different amount returned by the model.
 export function fields(body: string) {
@@ -20,18 +41,17 @@ export function fields(body: string) {
     )
       amounts.push(value)
   }
-  const debit = /\b(?:debited|dr|withdrawn|spent|paid|sent|transferred to)\b/i.test(text)
-  const credit = /\b(?:credited|cr|deposited|received|refunded)\b/i.test(text)
+  const incoming = /\b(?:transferred|sent|paid|remitted) to your (?:bank )?(?:account|acct|a\/c)\b/i.test(text)
+  const debit = !incoming && /\b(?:debited|dr|withdrawn|spent|paid|sent|transferred to)\b/i.test(text)
+  const credit = incoming || /\b(?:credited|cr|deposited|received|refunded)\b/i.test(text)
   const direction = debit === credit ? null : debit ? ('EXPENSE' as const) : ('INCOME' as const)
-  const account = text.match(
-    /\b(?:a\s*\/\s*c|acct|account|card)\b[ .:#-]*(?:(?:no|number|ending(?: in)?)\b[ .:#-]*)?[x*]*(\d{2,18})\b/i,
-  )
-  const accountNumber = account?.[1].slice(-4) ?? null
+  const accountNumber = ownAccount(text, direction)
+  const remitter = text.match(/\b(?:NEFT|RTGS|IMPS)\s+(?:by|from)\s+(?:(?:sender|remitter)[: ]+)?([^,;|]+)/i)
   const upi = text.match(/\bUPI\/(?:P2[AMP]\/)?\d{10,18}\/([^/;|,]+)/i)
   const party = text.match(
     /\b(?:to|from|at|info:)\s+(?!(?:your |a\/c|acct|account|card|INR\b|Rs\b|[x*]+\d|\d|₹))([^;|,]+?)(?=\s+(?:on |via |thru |upi\b|bal\b|avl\b|ref\b|using |for |at \d)|[;,|]|\.\s|$)/i,
   )
-  const description = (upi?.[1] ?? party?.[1])
+  const description = (upi?.[1] ?? remitter?.[1] ?? party?.[1])
     ?.trim()
     .replace(/[.\s]+$/, '')
     .slice(0, 120)

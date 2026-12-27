@@ -14,7 +14,7 @@ type SMS = {
   smsId: string
   reference: string | null
   userId: string
-  bankAccountId: string
+  bankAccountId?: string
   source: 'SMS'
   amount: number
   type: string
@@ -65,17 +65,21 @@ export default {
     }: {
       where: { userId: string; bankName: string; accountNumber?: string }
     }) {
-      const [row] = await db
+      const digits = where.accountNumber && suffix(where.accountNumber)
+      const rows = await db
         .select()
         .from(banks)
         .where(
           and(
             eq(banks.memberId, where.userId),
             eq(banks.name, where.bankName),
-            where.accountNumber ? eq(banks.suffix, suffix(where.accountNumber)) : undefined,
+            digits ? sql`right(${banks.suffix}, ${digits.length}) = ${digits}` : undefined,
           ),
         )
-        .limit(1)
+      // A partial mask may identify an existing account, but is never
+      // zero-padded and must not choose between two possible full numbers.
+      const full = rows.filter(b => b.suffix.length === 4)
+      const row = full.length === 1 ? full[0] : rows.find(b => b.suffix === digits)
       return row ? account(row) : null
     },
     async create({
@@ -101,8 +105,10 @@ export default {
         .onConflictDoUpdate({
           target: [banks.memberId, banks.suffix],
           set: { name: data.bankName },
+          setWhere: sql`${banks.name} in ('Bank', 'Unknown Bank') or ${banks.name} = ${data.bankName}`,
         })
         .returning()
+      if (!row) throw Error('Account suffix belongs to another bank')
       return account(row)
     },
     async update({
@@ -131,14 +137,16 @@ export default {
   },
   transaction: {
     async create({ data: d }: { data: SMS }) {
-      const [bank] = await db
+      const [bank] = d.bankAccountId ? await db
         .select()
         .from(banks)
         .where(and(eq(banks.id, d.bankAccountId), eq(banks.memberId, d.userId)))
+        : []
+      if (d.bankAccountId && !bank) throw Error('Account unavailable')
       return db.transaction(async (tx) => {
         await lock(tx, d.userId)
         return saveAlert(tx, d.userId, d.smsId, {
-          account: bank.suffix,
+          account: bank?.suffix ?? '0000',
           sourceKey: 'sms:' + d.transactionHash + (d.reference ? ':' + d.reference : ''),
           reference: d.reference,
           smsType: d.type,
