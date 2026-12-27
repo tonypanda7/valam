@@ -16,7 +16,7 @@ Development runs a dedicated PostgreSQL instance on port 55440 with data under `
 1. Home → Sync SMS. On the browser paste `examples/alerts.txt` and sync. The phone reads its inbox instead. For reconciliation demos use the same dates in both example files. Bank dates and times are interpreted in IST.
 2. Import `examples/reconciliation.csv`. Importing again adds zero. Open **Import history & coverage** for balance checks, account names and source deletion.
 3. Open **Campus Cafe** → **Edit details & link payments**, select **Friend**, confirm reimbursement. ₹2,400 paid − ₹1,800 returned = ₹600 personal spending. Linking attributes the offset to the original expense date. An incoming payment can only offset one expense; own transfers must match in full.
-4. Ask “all time spending” or “எல்லா செலவுகள்”. The fixtures are dated December 2026. Local English, Tamil and Hindi search supports common spending/income phrases, known merchants, categories and simple periods. Check the applied filters and supporting rows.
+4. **Ask** is a personal finance chat. Try “Where does my money go this month?”, “What bills are due soon?” or “Can I afford a ₹5,000 purchase?”. Figures come from the signed-in member's ledger in paise; see `apps/api/src/ask.ts`.
 5. **Budget** tracks bills and goal contributions. **Settings → Spending plan** includes monthly limits and forecasts. Marking a bill paid or contributing to a goal does not create a transaction. Forecast uses an editable opening balance, trailing 30-day net spending excluding Bills, outstanding bills, and a hypothetical purchase. The ±20% range is a scenario, not a confidence interval.
 
 ## Android USB test build

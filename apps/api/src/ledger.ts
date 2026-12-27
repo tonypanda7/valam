@@ -48,48 +48,52 @@ export async function ledger(id: string) {
     }
   })
 }
+// Shared read model. Ask receives only aggregates and never another member's rows.
+export async function financialSummary(id: string) {
+  const rows = await ledger(id),
+    monthly = rows.filter((r) => r.day.startsWith(day().slice(0, 7)))
+  const history = await db
+    .select({
+      id: batches.id,
+      account: batches.account,
+      kind: batches.kind,
+      first: batches.first,
+      last: batches.last,
+      checked: batches.checked,
+      count: batches.count,
+      matched: batches.matched,
+      added: batches.added,
+    })
+    .from(batches)
+    .where(eq(batches.memberId, id))
+    .orderBy(desc(batches.createdAt))
+  const accounts = await db.select().from(banks).where(eq(banks.memberId, id))
+  const goals = await db.select().from(plans).where(eq(plans.memberId, id)).orderBy(plans.due)
+  const progress = await db
+    .select({ item: milestones })
+    .from(milestones)
+    .innerJoin(plans, eq(plans.id, milestones.planId))
+    .where(eq(plans.memberId, id))
+    .orderBy(desc(milestones.createdAt))
+  return {
+    rows,
+    history,
+    accounts,
+    plans: goals.map((g) => {
+      const contributions = progress.map((p) => p.item).filter((p) => p.planId === g.id)
+      return { ...g, contributions, saved: contributions.reduce((sum, p) => sum + p.amount, 0) }
+    }),
+    spent: monthly.reduce((n, r) => n + r.net, 0),
+    received: monthly.reduce((n, r) => n + r.income, 0),
+    gross: monthly.reduce((n, r) => n - Math.min(0, r.paise), 0),
+  }
+}
 @Controller('ledger')
 export class Ledger {
   @Get()
   async summary(@Headers('authorization') auth: string) {
     const { id } = await current(auth)
-    const rows = await ledger(id),
-      monthly = rows.filter((r) => r.day.startsWith(day().slice(0, 7)))
-    const history = await db
-      .select({
-        id: batches.id,
-        account: batches.account,
-        kind: batches.kind,
-        first: batches.first,
-        last: batches.last,
-        checked: batches.checked,
-        count: batches.count,
-        matched: batches.matched,
-        added: batches.added,
-      })
-      .from(batches)
-      .where(eq(batches.memberId, id))
-      .orderBy(desc(batches.createdAt))
-    const accounts = await db.select().from(banks).where(eq(banks.memberId, id))
-    const goals = await db.select().from(plans).where(eq(plans.memberId, id)).orderBy(plans.due)
-    const progress = await db
-      .select({ item: milestones })
-      .from(milestones)
-      .innerJoin(plans, eq(plans.id, milestones.planId))
-      .where(eq(plans.memberId, id))
-      .orderBy(desc(milestones.createdAt))
-    return {
-      rows,
-      history,
-      accounts,
-      plans: goals.map((g) => {
-        const contributions = progress.map((p) => p.item).filter((p) => p.planId === g.id)
-        return { ...g, contributions, saved: contributions.reduce((sum, p) => sum + p.amount, 0) }
-      }),
-      spent: monthly.reduce((n, r) => n + r.net, 0),
-      received: monthly.reduce((n, r) => n + r.income, 0),
-      gross: monthly.reduce((n, r) => n - Math.min(0, r.paise), 0),
-    }
+    return financialSummary(id)
   }
   @Post('cash')
   async cash(@Headers('authorization') auth: string, @Body() body: unknown) {

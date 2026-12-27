@@ -10,6 +10,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { Accounts, db } from './accounts'
 import { Ledger } from './ledger'
 import { Sms } from './sms/controller'
+import { Ask } from './ask'
 
 @Catch(ZodError)
 class Validation {
@@ -21,7 +22,7 @@ class Validation {
       .send({ message: 'Check the required fields, dates and amounts.' })
   }
 }
-@Module({ controllers: [Accounts, Ledger, Imports, Finance, Sms] })
+@Module({ controllers: [Accounts, Ledger, Imports, Finance, Sms, Ask] })
 class Valam {}
 
 async function listen() {

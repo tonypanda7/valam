@@ -11,6 +11,8 @@ import {
   date,
   boolean,
   jsonb,
+  primaryKey,
+  foreignKey,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 
@@ -208,3 +210,43 @@ export const milestones = pgTable('milestones', {
   amount: integer().notNull(),
   createdAt: created(),
 })
+
+// Chat history is personal data. The composite key makes another member's
+// conversation unreachable even if a chat identifier is guessed.
+export const chats = pgTable(
+  'chats',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    memberId: owner(),
+    createdAt: created(),
+  },
+  (t) => [unique().on(t.memberId, t.id)],
+)
+export const chatMessages = pgTable(
+  'chat_messages',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    memberId: owner(),
+    chatId: uuid('chat_id').notNull(),
+    role: text().notNull(),
+    content: text().notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    index('chat_timeline').on(t.memberId, t.chatId, t.createdAt),
+    foreignKey({
+      columns: [t.memberId, t.chatId],
+      foreignColumns: [chats.memberId, chats.id],
+    }).onDelete('cascade'),
+  ],
+)
+// Daily quota lives in the database so restarts and server instances agree.
+export const assistantUsage = pgTable(
+  'assistant_usage',
+  {
+    memberId: owner(),
+    day: date().notNull(),
+    count: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.memberId, t.day] })],
+)

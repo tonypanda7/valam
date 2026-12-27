@@ -26,6 +26,7 @@ import GoalDetailScreen from '../screens/goals/GoalDetailScreen'
 import AddGoalScreen from '../screens/goals/AddGoalScreen'
 import BudgetScreen from '../screens/budget/BudgetScreen'
 import AddBillScreen from '../screens/bills/AddBillScreen'
+import AskScreen from '../screens/ask/AskScreen'
 
 import GoalsScreen from '../screens/goals/GoalsScreen'
 import BillsScreen from '../screens/bills/BillsScreen'
@@ -107,24 +108,6 @@ export function Dock({ current, open }: { current?: string; open: (route: string
   )
 }
 
-function AskScreen() {
-  const { user, edit } = useAuth()
-  const data = React.useContext(LedgerView)
-  const { bottom } = useSafeAreaInsets()
-  return (
-    <SafeAreaView edges={['top']} style={{ flex: 1 }}>
-      <Backdrop />
-      <KeyboardAvoidingView
-        style={{ flex: 1, paddingHorizontal: 22, paddingTop: 24, paddingBottom: 120 + bottom }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        {data && (
-          <Activity key={user.email} data={data} profile={user} ask open={(row) => edit(row.id)} />
-        )}
-      </KeyboardAvoidingView>
-    </SafeAreaView>
-  )
-}
 function AppTabs() {
   const reduced = useReducedMotion()
   return (
