@@ -6,6 +6,8 @@ import {
   setAudioModeAsync,
   useAudioPlayer,
   useAudioRecorder,
+  useAudioRecorderState,
+  type AudioRecorder,
 } from 'expo-audio'
 import { Mic, Square, Volume2, X } from 'lucide-react-native'
 import { readBinary } from '../../device'
@@ -37,6 +39,26 @@ const starters = [
   'Help me plan my budget',
 ]
 
+// Poll only the small indicator, and only while the mic is running.
+function RecordingIndicator({ recorder, color }: { recorder: AudioRecorder; color: string }) {
+  const { durationMillis, metering } = useAudioRecorderState(recorder, 160)
+  const level = Math.max(0, Math.min(1, ((metering ?? -65) + 65) / 60))
+  return (
+    <>
+      <Text style={{ color, fontVariant: ['tabular-nums'] }}>
+        Listening · 0:{String(Math.floor(durationMillis / 1000)).padStart(2, '0')}
+      </Text>
+      {metering !== undefined && (
+        <View style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: color + '25' }}>
+          <View
+            style={{ width: `${level * 100}%`, height: 5, borderRadius: 3, backgroundColor: color }}
+          />
+        </View>
+      )}
+    </>
+  )
+}
+
 // The transcript is never rendered as markup. Only text nodes are shown.
 export default function AskScreen() {
   const { user, tools } = useAuth()
@@ -49,11 +71,17 @@ export default function AskScreen() {
   const [error, setError] = useState('')
   const [draft, setDraft] = useState('')
   const scroller = useRef<ScrollView>(null)
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
+  const recorder = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    numberOfChannels: 1,
+    bitRate: 64000,
+    isMeteringEnabled: true,
+  })
   const player = useAudioPlayer()
   const [voice, setVoice] = useState<'idle' | 'starting' | 'listening' | 'transcribing'>('idle')
   const [speaking, setSpeaking] = useState<number | null>(null)
   const generation = useRef(0)
+  const askingPermission = useRef(false)
   const remaining =
     chat && chat.date === today() ? Math.max(0, chat.limit - chat.used) : chat?.limit
 
@@ -72,7 +100,9 @@ export default function AskScreen() {
   useFocusEffect(
     useCallback(() => {
       const subscription = AppState.addEventListener('change', (state) => {
-        if (state === 'background') stopVoice()
+        // Android pauses the activity while its permission dialog is visible.
+        // Only a real departure should cancel the pending microphone tap.
+        if (state === 'background' && !askingPermission.current) stopVoice()
       })
       const playback = player.addListener('playbackStatusUpdate', (status) => {
         if (status.didJustFinish) setSpeaking(null)
@@ -93,9 +123,35 @@ export default function AskScreen() {
     setError('')
     setVoice('starting')
     try {
-      if (!(await AudioModule.requestRecordingPermissionsAsync()).granted)
-        throw Error('Allow microphone access to dictate a question.')
+      let permission = await AudioModule.getRecordingPermissionsAsync()
       if (turn !== generation.current) return
+      if (!permission.granted && permission.canAskAgain) {
+        askingPermission.current = true
+        try {
+          permission = await AudioModule.requestRecordingPermissionsAsync()
+        } finally {
+          askingPermission.current = false
+        }
+      }
+      if (turn !== generation.current) return
+      if (!permission.granted)
+        throw Error('Allow microphone access in Settings → Apps → Valam → Permissions.')
+      if (AppState.currentState === 'background') {
+        // The permission result may reach JS before Android delivers onResume.
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer)
+            subscription.remove()
+            resolve()
+          }
+          const subscription = AppState.addEventListener('change', (state) => {
+            if (state === 'active') done()
+          })
+          const timer = setTimeout(done, 1500)
+        })
+      }
+      if (turn !== generation.current) return
+      if (AppState.currentState === 'background') return setVoice('idle')
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
       await recorder.prepareToRecordAsync()
       if (turn !== generation.current) {
@@ -104,6 +160,8 @@ export default function AskScreen() {
         return
       }
       recorder.record({ forDuration: 30 })
+      if (Platform.OS === 'android' && !recorder.isRecording)
+        throw Error('Could not start the microphone. Close any active call and try again.')
       setVoice('listening')
     } catch (e) {
       await setAudioModeAsync({ allowsRecording: false }).catch(() => {})
@@ -119,8 +177,13 @@ export default function AskScreen() {
     const turn = generation.current
     setVoice('transcribing')
     try {
-      await recorder.stop()
-      await setAudioModeAsync({ allowsRecording: false })
+      const duration = recorder.getStatus().durationMillis
+      try {
+        await recorder.stop()
+      } finally {
+        await setAudioModeAsync({ allowsRecording: false })
+      }
+      if (duration < 350) throw Error('Tap the mic, speak, then tap the red square to finish.')
       if (!recorder.uri) throw Error('No recording. Try again.')
       const audio = await readBinary(recorder.uri)
       if (turn !== generation.current) return
@@ -346,19 +409,20 @@ export default function AskScreen() {
                 ) : (
                   <ActivityIndicator color={colors.primary} />
                 )}
-                <Text style={{ color: colors.foreground }}>
-                  {voice === 'listening'
-                    ? 'Listening…'
-                    : voice === 'starting'
-                      ? 'Starting…'
-                      : 'Transcribing…'}
-                </Text>
+                {voice === 'listening' ? (
+                  <RecordingIndicator recorder={recorder} color={colors.foreground} />
+                ) : (
+                  <Text style={{ color: colors.foreground }}>
+                    {voice === 'starting' ? 'Starting…' : 'Transcribing…'}
+                  </Text>
+                )}
               </View>
             )}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={voice === 'listening' ? 'Finish dictation' : 'Dictate a question'}
               style={styles.send}
+              hitSlop={4}
               disabled={pending || (voice !== 'idle' && voice !== 'listening')}
               onPress={voice === 'listening' ? finish : listen}
             >
