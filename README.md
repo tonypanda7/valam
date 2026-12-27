@@ -55,9 +55,9 @@ Copy `apps/api/.env.example` to `apps/api/.env`, fill server-only values and res
 
 Set `SARVAM_API_KEY` and enable individual services in **Profile**: Sarvam 105B for question filters, Saaras v4 and Bulbul v4 Flash for speech. Voice input populates a draft for review. Email recovery requires `SMTP_URL` and `MAIL_FROM`. No live bank connection.
 
-In **Import → PDF**, Valam parses the text layer first. Enable **Sarvam fallback** in Profile to send unsupported layouts and scans to Document AI. Passwords stay on the Valam server and failed reconciliation cannot be bypassed by the model. CSV files and successfully parsed PDFs stay local; when document sharing is enabled, unclear name fragments can still go to Sarvam.
+In **Import → PDF**, Valam parses the text layer first. Enable **Sarvam fallback** in Profile to send unsupported layouts and scans to Document AI. Passwords stay on the Valam server and failed reconciliation cannot be bypassed by the model. CSV files and successfully parsed PDFs stay local.
 
-Valam extracts the payee separately from the financial fields. Clear names stay as printed. Only uncertain name fragments, stripped of payment details, are sent to Sarvam 105B for name cleanup. Valam displays the returned label, including abbreviations and location-like names. If no label is available it displays the bank name. The original description is preserved separately from the display label and the label does not participate in duplicate detection.
+Statements display the name printed on each row, including abbreviations. Valam never expands names from other payments. For SMS, only uncertain name fragments, stripped of payment details, are sent to Sarvam 105B for name cleanup. If no label is available Valam displays the bank name. The original description is preserved separately from the display label and the label does not participate in duplicate detection.
 
 With dev running, `npm test` creates and deletes isolated synthetic users. It checks concurrent reimports, ambiguous matches, authorization, reimbursements, three-language queries, planning, forecasts and source deletion.
 

@@ -1,8 +1,11 @@
 import { counterparty } from '../counterparty'
-import { foodMerchant } from '../merchant-label'
 import prisma from './storage'
 import type { Category, CategorySource, IdentifierType } from './storage'
 import { classifySarvam } from './sarvamService'
+
+function foodMerchant(label: string) {
+  return /\b(?:food court|restaurant|bakery|coffee shop|cafe)\b/i.test(label)
+}
 
 export const extractIdentifier = (description: string) => {
   const identifier = description.match(/([a-zA-Z0-9._-]+@[a-zA-Z]+)/i)

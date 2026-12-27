@@ -6,11 +6,7 @@ import { io } from './events'
 import { classifyTransaction } from './classificationServices'
 import { bankReference } from '../reconcile'
 import { isBankAlert as isSMS } from './filter'
-import { fields, postingTime } from './extract'
-import { completeMerchant, enrichMerchants } from '../merchant-label'
-import { and, eq } from 'drizzle-orm'
-import { db } from '../accounts'
-import { entries } from '../schema'
+import { postingTime } from './extract'
 export { isSMS }
 export { isBankSender } from './filter'
 export interface RawSms {
@@ -55,16 +51,6 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
   console.log(`[SmsSync] ${newSms.length} new SMS to parse (${dupSmsCount} already imported)`)
 
   if (newSms.length === 0) return result
-  const previous = await db
-    .select({ merchant: entries.merchant })
-    .from(entries)
-    .where(and(eq(entries.memberId, userId), eq(entries.source, 'SMS')))
-  // Include the entire inbox selection so batching and arrival order do not
-  // limit the name available to the classifier.
-  const complete = completeMerchant([
-    ...previous.map((r) => r.merchant),
-    ...bankSms.map((m) => fields(m.smsBody).description),
-  ])
   const classifications: Promise<void>[] = []
 
   try {
@@ -74,8 +60,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
         const names = await payeeNames([...parsed.values()].map((r) => r?.description ?? ''))
         let index = 0
         for (const [smsId, transaction] of parsed) {
-          const name = names[index++]
-          const payee = name && complete(name)
+          const payee = names[index++]
           if (!transaction) {
             result.skipped++
             console.log(`[SmsSync] SMS ${smsId} not identified as a transaction`)
@@ -150,15 +135,6 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
     console.error(`[SmsSync] Sarvam call failed: ${err.message}`)
   }
   await Promise.all(classifications)
-  if (result.success)
-    await db.transaction((tx) =>
-      enrichMerchants(
-        tx,
-        userId,
-        'SMS',
-        newSms.map((m) => fields(m.smsBody).description ?? ''),
-      ),
-    )
   io.to(userId).emit('sync_complete', {
     synced: result.success,
     skipped: result.skipped,

@@ -4,7 +4,6 @@ import { fail, lock, type Tx } from '../imports'
 import { entries, pendingAlerts } from '../schema'
 import { comparePayment } from '../reconcile'
 import { bankNameFor } from './banks'
-import { longerName, foodMerchant } from '../merchant-label'
 
 type Payment = typeof pendingAlerts.$inferSelect.payment
 const statements = (memberId: string) =>
@@ -59,10 +58,6 @@ export async function saveAlert(
       : undefined
   if (choice && choice !== 'new' && !match) fail('Statement changed. Refresh the matches.')
   if (match) {
-    const full =
-      match.payee && match.classification?.categorySource !== 'MANUAL'
-        ? longerName(match.payee, row.payee)
-        : match.payee
     await tx
       .update(entries)
       .set({
@@ -70,12 +65,6 @@ export async function saveAlert(
         sourceKey: row.sourceKey,
         smsId,
         smsType: row.smsType,
-        ...(full && full !== match.payee
-          ? {
-              payee: full,
-              ...(!match.note && match.paise < 0 && foodMerchant(full) ? { category: 'Food' } : {}),
-            }
-          : {}),
         ...(match.timeSource === 'bank' && row.timeSource !== 'bank'
           ? {}
           : { recordedAt: row.recordedAt, timeSource: row.timeSource }),

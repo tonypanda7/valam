@@ -10,9 +10,7 @@ import { entries, batches, evidence, rules, banks, members } from './schema'
 import { pdf, statementIdentity, type StatementIdentity } from './statement-pdf'
 import { comparePayment } from './reconcile'
 import { resolveBank } from './bank-accounts'
-import { payeeNames } from './payee'
 import { noteCategory, statementDetails } from './statement-details'
-import { completeMerchant, enrichMerchants, foodMerchant, longerName } from './merchant-label'
 
 export function day(d = new Date()) {
   return new Date(+d + 19800000).toISOString().slice(0, 10)
@@ -340,28 +338,13 @@ export class Imports {
         .from(banks)
         .where(and(eq(banks.memberId, memberId), eq(banks.suffix, account)))
       const allowAI = settings.documents && !input.local
-      const names = await payeeNames(
-        records.map((r) => r.payee),
-        allowAI,
-      )
-      const prior = await db
-        .selectDistinct({ payee: entries.payee, merchant: entries.merchant })
-        .from(entries)
-        .where(and(eq(entries.memberId, memberId), eq(entries.source, 'Statement')))
-      const complete = completeMerchant([...prior, ...records])
-      records.forEach((row, i) => {
-        const name = names[i]
-        row.payee = name
-          ? complete(name, row.merchant)
-          : (identity.bank ?? bank?.name ?? `Bank ••${account}`)
-        if (row.paise < 0 && row.category === 'Other' && foodMerchant(row.payee))
-          row.category = 'Food'
-      })
+      // Use only the counterparty printed on this row, even when abbreviated.
+      const named = records.filter(r => r.payee)
+      for (const row of records)
+        if (!row.payee) row.payee = identity.bank ?? bank?.name ?? `Bank ••${account}`
       if (scanned) {
         const { labelStatement } = await import('./statement-ai.js')
-        const labelled = await labelStatement(
-          records.filter((r, i) => names[i] && r.category === 'Other'),
-        )
+        const labelled = await labelStatement(named.filter((r) => r.category === 'Other'))
         engine = `Sarvam Document AI fallback · Sarvam 105B categorized ${labelled}/${records.length}`
       }
       if (!confirm && (allowAI || kind === 'PDF'))
@@ -498,17 +481,9 @@ export class Imports {
           if ((prior.account?.length ?? 0) < 4 || prior.account === '0000')
             Object.assign(patch, { account, reference: row.reference })
           if (prior.source === 'SMS' && !sameKind.has(entryId)) {
-            if (
-              prior.payee &&
-              prior.classification?.categorySource !== 'MANUAL' &&
-              longerName(prior.payee, row.payee) !== prior.payee
-            ) {
+            if (prior.classification?.categorySource !== 'MANUAL' &&
+                statementDetails(row.merchant, day(row.recordedAt)).party)
               patch.payee = row.payee
-              if (!prior.note && row.paise < 0 && foodMerchant(row.payee)) {
-                patch.category = 'Food'
-                patch.classification = { categorySource: 'STATEMENT', needsReview: false }
-              }
-            }
             if (!prior.note && row.note) {
               patch.note = row.note
               if (noteCategory(row.note) && prior.classification?.categorySource !== 'MANUAL') {
@@ -544,7 +519,6 @@ export class Imports {
           .insert(banks)
           .values({ memberId, suffix: account, name: 'Bank' })
           .onConflictDoNothing()
-      await enrichMerchants(tx, memberId, 'Statement', records)
       return { added, existing: used.size }
     })
   }
