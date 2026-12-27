@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTheme } from '../../theme/ThemeContext'
 import { useAuth } from '../../hooks/useauth'
 import { request } from '../../data'
@@ -29,6 +29,9 @@ const starters = [
 export default function AskScreen() {
   const { user } = useAuth()
   const { colors } = useTheme()
+  // The tab dock floats above this screen, so the composer stays clear of it.
+  const { bottom } = useSafeAreaInsets()
+  const dockSpace = 14 + bottom + 70
   const [chat, setChat] = useState<Chat | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -168,7 +171,7 @@ export default function AskScreen() {
           )}
           {!!error && <Text style={{ color: '#b3261e', marginTop: 6 }}>{error}</Text>}
         </ScrollView>
-        <View style={{ paddingHorizontal: 14, paddingBottom: 12, gap: 8 }}>
+        <View style={{ paddingHorizontal: 14, paddingBottom: dockSpace, gap: 8 }}>
           <View style={[styles.composer, { backgroundColor: colors.muted }]}>
             <TextInput
               value={draft}
