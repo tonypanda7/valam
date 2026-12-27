@@ -21,7 +21,10 @@ export async function ledger(id: string) {
     .where(eq(entries.memberId, id))
     .orderBy(desc(entries.recordedAt), desc(entries.id))
   const pairs = await db
-    .select({ ...{ debit: links.debit, credit: links.credit, kind: links.kind }, amount: entries.paise })
+    .select({
+      ...{ debit: links.debit, credit: links.credit, kind: links.kind },
+      amount: entries.paise,
+    })
     .from(links)
     .innerJoin(entries, eq(entries.id, links.credit))
     .where(eq(links.memberId, id))
@@ -35,7 +38,7 @@ export async function ledger(id: string) {
     const offset = joined.reduce((n, p) => n + p.amount, 0)
     return {
       ...row,
-      merchant: row.source === 'Cash' ? row.merchant : counterparty(row.merchant),
+      merchant: row.source === 'Cash' ? row.merchant : (row.payee ?? counterparty(row.merchant)),
       narration: row.source === 'Cash' ? undefined : row.merchant,
       day: day(row.recordedAt),
       pairs: joined,
@@ -45,48 +48,52 @@ export async function ledger(id: string) {
     }
   })
 }
+// Shared read model. Ask receives only aggregates and never another member's rows.
+export async function financialSummary(id: string) {
+  const rows = await ledger(id),
+    monthly = rows.filter((r) => r.day.startsWith(day().slice(0, 7)))
+  const history = await db
+    .select({
+      id: batches.id,
+      account: batches.account,
+      kind: batches.kind,
+      first: batches.first,
+      last: batches.last,
+      checked: batches.checked,
+      count: batches.count,
+      matched: batches.matched,
+      added: batches.added,
+    })
+    .from(batches)
+    .where(eq(batches.memberId, id))
+    .orderBy(desc(batches.createdAt))
+  const accounts = await db.select().from(banks).where(eq(banks.memberId, id))
+  const goals = await db.select().from(plans).where(eq(plans.memberId, id)).orderBy(plans.due)
+  const progress = await db
+    .select({ item: milestones })
+    .from(milestones)
+    .innerJoin(plans, eq(plans.id, milestones.planId))
+    .where(eq(plans.memberId, id))
+    .orderBy(desc(milestones.createdAt))
+  return {
+    rows,
+    history,
+    accounts,
+    plans: goals.map((g) => {
+      const contributions = progress.map((p) => p.item).filter((p) => p.planId === g.id)
+      return { ...g, contributions, saved: contributions.reduce((sum, p) => sum + p.amount, 0) }
+    }),
+    spent: monthly.reduce((n, r) => n + r.net, 0),
+    received: monthly.reduce((n, r) => n + r.income, 0),
+    gross: monthly.reduce((n, r) => n - Math.min(0, r.paise), 0),
+  }
+}
 @Controller('ledger')
 export class Ledger {
   @Get()
   async summary(@Headers('authorization') auth: string) {
     const { id } = await current(auth)
-    const rows = await ledger(id),
-      monthly = rows.filter((r) => r.day.startsWith(day().slice(0, 7)))
-    const history = await db
-      .select({
-        id: batches.id,
-        account: batches.account,
-        kind: batches.kind,
-        first: batches.first,
-        last: batches.last,
-        checked: batches.checked,
-        count: batches.count,
-        matched: batches.matched,
-        added: batches.added,
-      })
-      .from(batches)
-      .where(eq(batches.memberId, id))
-      .orderBy(desc(batches.createdAt))
-    const accounts = await db.select().from(banks).where(eq(banks.memberId, id))
-    const goals = await db.select().from(plans).where(eq(plans.memberId, id)).orderBy(plans.due)
-    const progress = await db
-      .select({ item: milestones })
-      .from(milestones)
-      .innerJoin(plans, eq(plans.id, milestones.planId))
-      .where(eq(plans.memberId, id))
-      .orderBy(desc(milestones.createdAt))
-    return {
-      rows,
-      history,
-      accounts,
-      plans: goals.map((g) => {
-        const contributions = progress.map((p) => p.item).filter((p) => p.planId === g.id)
-        return { ...g, contributions, saved: contributions.reduce((sum, p) => sum + p.amount, 0) }
-      }),
-      spent: monthly.reduce((n, r) => n + r.net, 0),
-      received: monthly.reduce((n, r) => n + r.income, 0),
-      gross: monthly.reduce((n, r) => n - Math.min(0, r.paise), 0),
-    }
+    return financialSummary(id)
   }
   @Post('cash')
   async cash(@Headers('authorization') auth: string, @Body() body: unknown) {
@@ -138,7 +145,7 @@ export class Ledger {
   @Post('remove-bank')
   async removeBank(@Headers('authorization') auth: string, @Body() body: unknown) {
     const { id: memberId } = await current(auth)
-    const { suffix } = z.object({ suffix: z.string().regex(/^\d{4}$/) }).parse(body)
+    const { suffix } = z.object({ suffix: z.string().regex(/^\d{2,4}$/) }).parse(body)
     return db.transaction(async (tx) => {
       await lock(tx, memberId)
       if (
@@ -188,10 +195,8 @@ export class Ledger {
           .update(entries)
           .set({
             ...fields,
-            merchant:
-              row.source !== 'Cash' && fields.merchant === counterparty(row.merchant)
-                ? row.merchant
-                : fields.merchant,
+            merchant: row.source === 'Cash' ? fields.merchant : row.merchant,
+            payee: row.source === 'Cash' ? null : fields.merchant,
             ...(fields.category !== row.category
               ? { classification: { categorySource: 'MANUAL', needsReview: false } }
               : {}),
@@ -228,7 +233,9 @@ export class Ledger {
       if (kind === 'Unlink')
         await tx
           .delete(links)
-          .where(and(eq(links.memberId, memberId), eq(links.credit, credit), eq(links.debit, debit)))
+          .where(
+            and(eq(links.memberId, memberId), eq(links.credit, credit), eq(links.debit, debit)),
+          )
       else {
         const rows = await tx
           .select()
@@ -241,7 +248,10 @@ export class Ledger {
           .from(links)
           .innerJoin(entries, eq(links.credit, entries.id))
           .where(
-            and(eq(links.memberId, memberId), sql`${links.debit}=${debit} or ${links.credit}=${credit}`),
+            and(
+              eq(links.memberId, memberId),
+              sql`${links.debit}=${debit} or ${links.credit}=${credit}`,
+            ),
           )
         if (
           !d ||
@@ -251,7 +261,9 @@ export class Ledger {
           existing.reduce((n, e) => n + e.amount, c.paise) > -d.paise ||
           (kind === 'Transfer' && c.paise !== -d.paise)
         )
-          fail('Choose an unlinked credit within the remaining expense. Transfers must match exactly.')
+          fail(
+            'Choose an unlinked credit within the remaining expense. Transfers must match exactly.',
+          )
         await tx.insert(links).values({ memberId, debit, credit, kind })
       }
       return { ok: true }
@@ -298,7 +310,9 @@ export class Ledger {
         else if (input.action === 'update')
           await tx.update(plans).set({ amount: input.amount }).where(owned)
         else if (plan.kind === 'Goal' && input.amount)
-          await tx.insert(milestones).values({ planId: plan.id, amount: input.amount, note: input.note })
+          await tx
+            .insert(milestones)
+            .values({ planId: plan.id, amount: input.amount, note: input.note })
         else if (plan.kind === 'Bill' && !plan.completed)
           await tx
             .update(plans)

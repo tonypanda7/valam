@@ -7,7 +7,12 @@ import { parse } from 'csv-parse/sync'
 import { z } from 'zod'
 import { current, db } from './accounts'
 import { entries, batches, evidence, rules, banks, members } from './schema'
-import { pdf } from './statement-pdf'
+import { pdf, statementIdentity, type StatementIdentity } from './statement-pdf'
+import { comparePayment } from './reconcile'
+import { resolveBank } from './bank-accounts'
+import { noteCategory, statementDetails } from './statement-details'
+import { dictionaryCategory, merchantCategory } from './merchant-category'
+import { extractIdentifier } from './sms/classificationServices'
 
 export function day(d = new Date()) {
   return new Date(+d + 19800000).toISOString().slice(0, 10)
@@ -19,7 +24,10 @@ function key() {
   let secret = process.env.IMPORT_KEY
   if (!secret && process.env.NODE_ENV !== 'production') {
     if (!existsSync('.local/import-key'))
-      writeFileSync('.local/import-key', randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' })
+      writeFileSync('.local/import-key', randomBytes(32).toString('hex'), {
+        mode: 0o600,
+        flag: 'wx',
+      })
     secret = readFileSync('.local/import-key', 'utf8')
   }
   if (!secret || !/^[a-f0-9]{64}$/i.test(secret)) fail('Configure IMPORT_KEY on the server.')
@@ -28,22 +36,79 @@ function key() {
 function seal(data: string) {
   const iv = randomBytes(12),
     cipher = createCipheriv('aes-256-gcm', key(), iv)
-  return Buffer.concat([iv, cipher.update(data), cipher.final(), cipher.getAuthTag()]).toString('base64')
+  return Buffer.concat([iv, cipher.update(data), cipher.final(), cipher.getAuthTag()]).toString(
+    'base64',
+  )
 }
-function unseal(data: string): Awaited<ReturnType<typeof normalize>> {
+type Records = Awaited<ReturnType<typeof normalize>>
+function unseal<T = Records>(data: string): T {
   const payload = Buffer.from(data, 'base64')
   const cipher = createDecipheriv('aes-256-gcm', key(), payload.subarray(0, 12))
   cipher.setAuthTag(payload.subarray(-16))
-  return JSON.parse(Buffer.concat([cipher.update(payload.subarray(12, -16)), cipher.final()]).toString())
+  return JSON.parse(
+    Buffer.concat([cipher.update(payload.subarray(12, -16)), cipher.final()]).toString(),
+  )
 }
-const request = z.object({
-  kind: z.enum(['CSV', 'PDF']),
-  account: z.string().regex(/^\d{4}$/),
-  data: z.string().min(1).max(7000000),
-  password: z.string().max(100).optional(),
-  confirm: z.boolean().default(false),
-  choices: z.record(z.string(), z.union([z.uuid(), z.literal('new')])).default({}),
-})
+const request = z
+  .object({
+    kind: z.enum(['CSV', 'PDF']),
+    account: z
+      .string()
+      .regex(/^\d{4}$/)
+      .default(''),
+    data: z.string().min(1).max(7000000).default(''),
+    password: z.string().max(100).optional(),
+    preview: z.string().max(2000000).optional(),
+    local: z.boolean().optional(),
+    confirm: z.boolean().default(false),
+    automatic: z.boolean().default(false),
+    choices: z.record(z.string(), z.union([z.uuid(), z.literal('new')])).default({}),
+  })
+  .refine((v) => v.data || v.preview)
+function csvStatement(data: string, identity: StatementIdentity) {
+  let lines: string[][]
+  try {
+    lines = parse(data, { trim: true, bom: true, skip_empty_lines: true, relax_column_count: true })
+  } catch {
+    fail('Malformed CSV.')
+  }
+  const key = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '')
+  const start = lines.findIndex(
+    (line) =>
+      line.some((c) => /^(date|transactiondate|txndate)$/.test(key(c))) &&
+      line.some((c) => /^(description|narration|particulars)$/.test(key(c))),
+  )
+  if (start < 0) fail('Check CSV headers.')
+  const columns = lines[start].map(key)
+  const rows = lines.slice(start + 1)
+  if (rows.some((row) => row.length !== columns.length)) fail('Malformed CSV row.')
+  // Only statement metadata and explicit account columns can identify the
+  // owner. Descriptions often contain a different bank or beneficiary.
+  const heading = lines.slice(0, start).map((line) => line.join(' '))
+  for (const [i, col] of columns.entries()) {
+    const label = /^(account|acct|ac|acc)(no|number|num)?$/.test(col)
+      ? 'Account'
+      : /^(bank|bankname)$/.test(col)
+        ? 'Bank'
+        : /^(ifsc|ifsccode)$/.test(col)
+          ? 'IFSC'
+          : ''
+    if (label)
+      for (const value of new Set(rows.map((row) => row[i]).filter(Boolean)))
+        heading.push(`${label}: ${value}`)
+  }
+  Object.assign(identity, statementIdentity(heading.join('\n')))
+  const indices = [
+    /^(date|transactiondate|txndate)$/,
+    /^(description|narration|particulars)$/,
+    /^(reference|referenceno|ref|refno|utr|transactionid)$/,
+    /^(debit|withdrawal|withdrawals)$/,
+    /^(credit|deposit|deposits)$/,
+    /^(balance|runningbalance|closingbalance)$/,
+  ].map((pattern) => columns.findIndex((col) => pattern.test(col)))
+  if (indices.slice(0, 5).includes(-1)) fail('Check CSV headers.')
+  return rows.map((row) => indices.filter((i) => i >= 0).map((i) => row[i]))
+}
 function cents(value: string) {
   const clean = value.replace(/,/g, '')
   if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(clean)) fail('Invalid statement amount.')
@@ -52,18 +117,11 @@ function cents(value: string) {
 function date(value: string) {
   return z.iso.date().parse(value.replace(/^(\d\d)[/-](\d\d)[/-](\d{4})$/, '$3-$2-$1'))
 }
-export async function normalize({ kind, account, data, password }: z.infer<typeof request>) {
-  let rows: string[][]
-  if (kind === 'PDF') rows = await pdf(data, password)
-  else {
-    try {
-      rows = parse(data, { trim: true, bom: true, skip_empty_lines: true })
-    } catch {
-      fail('Malformed CSV.')
-    }
-    if (!/^date,description,reference,debit,credit(,balance)?$/i.test(rows.shift()?.join(',') || ''))
-      fail('Check CSV headers.')
-  }
+export async function normalize(
+  { kind, account, data, password }: z.infer<typeof request>,
+  extracted?: string[][],
+) {
+  const rows = extracted ?? (kind === 'PDF' ? await pdf(data, password) : csvStatement(data, {}))
   if (!rows.length || rows.length > 500) fail('Import 1–500 records at a time.')
   let previous: number | undefined,
     last = ''
@@ -89,30 +147,23 @@ export async function normalize({ kind, account, data, password }: z.infer<typeo
     previous = balance
     last = when
     seen.add(sourceKey)
-    const merchant = z.string().trim().min(1).max(120).parse(name)
+    const merchant = z.string().trim().min(1).max(2000).parse(name)
+    const { note, time, party } = statementDetails(merchant, when)
     const category =
-      paise > 0
-        ? 'Income'
-        : /swiggy|zomato|cafe|restaurant|food/i.test(name)
-          ? 'Food'
-          : /bus|uber|ola\b|metro|rail/i.test(name)
-            ? 'Transport'
-            : /pharma|hospital/i.test(name)
-              ? 'Health'
-              : /amazon|flipkart/i.test(name)
-                ? 'Shopping'
-                : /electricity|broadband/i.test(name)
-                  ? 'Bills'
-                  : 'Other'
+      noteCategory(note) ?? (paise > 0 ? 'Income' : (merchantCategory(party, merchant) ?? 'Other'))
     return {
       sourceKey,
       account,
       reference,
       merchant,
+      payee: party,
+      note,
+      narration: undefined as string | undefined,
       paise,
       category,
       balance,
-      recordedAt: new Date(when + 'T12:00:00+05:30'),
+      timeSource: time ? 'bank' : 'date',
+      recordedAt: new Date(`${when}T${time ?? '12:00:00'}+05:30`),
       source: 'Statement',
     }
   })
@@ -129,10 +180,10 @@ export class Imports {
     const { suffix, name } = z
       .object({ suffix: z.string().regex(/^\d{4}$/), name: z.string().trim().min(1).max(60) })
       .parse(body)
-    await db
-      .insert(banks)
-      .values({ memberId, name, suffix })
-      .onConflictDoUpdate({ target: [banks.memberId, banks.suffix], set: { name } })
+    await db.transaction(async (tx) => {
+      await lock(tx, memberId)
+      await resolveBank(tx, memberId, name, suffix)
+    })
     return { ok: true }
   }
   @Post('remove')
@@ -162,7 +213,9 @@ export class Imports {
         .filter((e) => e.source === 'Statement' && !keep.has(e.id))
         .map((e) => e.id)
       if (orphaned.length)
-        await tx.delete(entries).where(and(eq(entries.memberId, memberId), inArray(entries.id, orphaned)))
+        await tx
+          .delete(entries)
+          .where(and(eq(entries.memberId, memberId), inArray(entries.id, orphaned)))
       for (const row of bankRows) {
         const source = keep.get(row.id)
         if (
@@ -209,19 +262,102 @@ export class Imports {
   }
   @Post()
   async upload(@Headers('authorization') auth: string, @Body() body: unknown) {
-    const { id: memberId } = await current(auth),
+    const { id: memberId, settings } = await current(auth),
       input = request.parse(body)
-    const { account, kind, confirm, choices } = input,
-      records = await normalize(input)
+    const { kind, choices, automatic } = input
+    const confirm = input.confirm || automatic
+    const identity: StatementIdentity = {}
+    let records: Records
+    let engine: string | undefined
+    let scanned = false
+    let preview: string | undefined
+    if (input.preview) {
+      if (!confirm) fail('Invalid preview.')
+      try {
+        const saved = unseal<{
+          kind: string
+          memberId: string
+          account: string
+          bank?: string
+          expires: number
+          records: Records
+        }>(input.preview)
+        if (
+          saved.memberId !== memberId ||
+          (input.account && saved.account !== input.account) ||
+          saved.kind !== kind ||
+          saved.expires < Date.now()
+        )
+          fail('Expired preview.')
+        input.account = saved.account
+        identity.bank = saved.bank
+        records = saved.records.map((r) => ({ ...r, recordedAt: new Date(r.recordedAt) }))
+      } catch {
+        fail('Invalid or expired preview. Choose the PDF again.')
+      }
+    } else if (kind === 'PDF') {
+      const allowAI = settings.documents && !input.local
+      if (confirm && allowAI && !automatic) fail('Review the Sarvam preview before confirming.')
+      const { readStatement } = await import('./statement-ai.js')
+      const result = allowAI
+        ? await readStatement(input.data, input.password, identity)
+        : { rows: await pdf(input.data, input.password, identity), usedAI: false }
+      if (identity.account && input.account && input.account !== identity.account)
+        fail('The PDF account differs from the selected account.')
+      input.account = identity.account ?? input.account
+      if (!input.account)
+        fail('No account number found. Choose a statement with the account heading.')
+      records = await normalize(input, result.rows)
+      engine = 'Local PDF extraction'
+      scanned = result.usedAI
+    } else {
+      const rows = csvStatement(input.data, identity)
+      if (identity.account && input.account && input.account !== identity.account)
+        fail('The CSV account differs from the selected account.')
+      input.account = identity.account ?? input.account
+      if (!input.account) fail('No account number found in the statement.')
+      records = await normalize(input, rows)
+    }
+    if (automatic && (!identity.account || !identity.bank))
+      fail('Could not identify the bank and account. Use a statement that includes both.')
+    const account = input.account
+    if (!input.preview) {
+      const [bank] = await db
+        .select()
+        .from(banks)
+        .where(and(eq(banks.memberId, memberId), eq(banks.suffix, account)))
+      const allowAI = settings.documents && !input.local
+      // Use only the counterparty printed on this row, even when abbreviated.
+      const named = records.filter((r) => r.payee)
+      for (const row of records)
+        if (!row.payee) row.payee = identity.bank ?? bank?.name ?? `Bank ••${account}`
+      if (scanned) {
+        const { labelStatement } = await import('./statement-ai.js')
+        const labelled = await labelStatement(named.filter((r) => r.category === 'Other'))
+        engine = `Sarvam Document AI fallback · Sarvam 105B categorized ${labelled}/${records.length}`
+      }
+      if (!confirm && (allowAI || kind === 'PDF'))
+        preview = seal(
+          JSON.stringify({
+            memberId,
+            account,
+            bank: identity.bank,
+            kind,
+            expires: Date.now() + 3600000,
+            records,
+          }),
+        )
+    }
     return db.transaction(async (tx) => {
       await lock(tx, memberId)
+      if (confirm && identity.bank) await resolveBank(tx, memberId, identity.bank, account)
       const old = await tx
         .select()
         .from(entries)
         .where(
           and(
             eq(entries.memberId, memberId),
-            sql`(${entries.account}=${account} or (${entries.account} is null and ${entries.source}='Statement' and ${entries.sourceKey} like ${account + ':%'}))`,
+            sql`(${entries.account}=${account} or (${entries.source}='SMS' and (${entries.account}='0000' or right(${account}, length(${entries.account}))=${entries.account})) or (${entries.account} is null and ${entries.source}='Statement' and ${entries.sourceKey} like ${account + ':%'}))`,
           ),
         )
       const sources = await tx.select().from(evidence).where(eq(evidence.memberId, memberId))
@@ -236,37 +372,98 @@ export class Imports {
         if (s.kind !== 'SMS') sameKind.add(entry.id)
       }
       const used = new Set<string>()
+      const alerts = old.filter((e) => e.source === 'SMS' && !sameKind.has(e.id))
+      const exactMatches = new Map<string, string>()
+      const counts = new Map<string, number>()
+      for (const row of records) {
+        if (byKey.has(row.sourceKey)) continue
+        const strong = alerts.filter((e) => comparePayment(row, e) === 'exact')
+        if (strong.length === 1) exactMatches.set(row.reference, strong[0].id)
+        for (const e of strong) counts.set(e.id, (counts.get(e.id) ?? 0) + 1)
+      }
+      const reserved = new Set([...exactMatches.values()].filter((id) => counts.get(id) === 1))
+      const remembered = new Map<string, string>()
       const rows = records.map((row) => {
+        const identifier = extractIdentifier(row.payee)
+        const mapped = row.paise < 0 ? dictionaryCategory(row.payee, row.merchant) : undefined
+        const matches = categories.filter(
+          (c) =>
+            (mapped && c.merchant === identifier) ||
+            c.merchant === row.merchant.toLowerCase() ||
+            c.merchant.toLowerCase() === row.payee.toLowerCase() ||
+            c.merchant.toLowerCase() ===
+              counterparty(row.narration ?? row.merchant).toLowerCase() ||
+            c.merchant.toLowerCase() === counterparty(row.merchant).toLowerCase(),
+        )
+        const history =
+          matches.find((c) => c.origin === 'MANUAL') ?? matches.find((c) => c.origin !== 'RULE')
+        if (mapped && identifier && history?.origin !== 'MANUAL')
+          remembered.set(identifier, mapped === 'Bills' ? 'UTILITIES' : mapped.toUpperCase())
         row.category =
-          categories.find(
-            (c) =>
-              c.merchant === row.merchant.toLowerCase() ||
-              c.merchant.toLowerCase() === counterparty(row.merchant).toLowerCase(),
-          )?.category ?? row.category
+          noteCategory(row.note) ??
+          (history?.origin === 'MANUAL' ? history.category : undefined) ??
+          (row.paise < 0 ? merchantCategory(row.payee, row.merchant) : undefined) ??
+          history?.category ??
+          row.category
         const exact = byKey.get(row.sourceKey)
         if (
           exact &&
-          (exact.paise !== row.paise || Math.abs(+exact.recordedAt - +row.recordedAt) > 86400000)
+          (exact.paise !== row.paise ||
+            Math.abs(+exact.recordedAt - +row.recordedAt) > (exact.smsId ? 8 : 1) * 86400000)
         )
           fail('Reference conflict: ' + row.reference)
-        const candidates = exact
-          ? []
-          : old.filter(
-              (e) =>
-                e.source !== row.source &&
-                e.paise === row.paise &&
-                Math.abs(+e.recordedAt - +row.recordedAt) <= 86400000 &&
-                !sameKind.has(e.id),
-            )
+        const auto = exactMatches.get(row.reference)
+        const confirmed = exact ?? (auto && reserved.has(auto) ? byId.get(auto) : undefined)
+        // Direct imports link proven matches only. A similar amount alone
+        // must never silently merge two distinct payments.
+        const candidates =
+          confirmed || automatic
+            ? []
+            : alerts
+                .filter((e) => !reserved.has(e.id) && comparePayment(row, e))
+                .sort(
+                  (a, b) =>
+                    Math.abs(+a.recordedAt - +row.recordedAt) -
+                    Math.abs(+b.recordedAt - +row.recordedAt),
+                )
         const choice = choices[row.reference]
-        const match = exact ?? candidates.find((e) => e.id === choice)
+        const match = confirmed ?? candidates.find((e) => e.id === choice)
+        if (confirm && choice && choice !== 'new' && !match) fail('Matches changed. Preview again.')
         if (confirm && candidates.length && !match && choice !== 'new')
           fail('Review possible matches before confirming.')
         if (match && used.has(match.id)) fail('Cannot match two rows to one payment.')
         if (match) used.add(match.id)
         return { ...row, match: match?.id, candidates }
       })
-      if (!confirm) return { rows }
+      if (!confirm)
+        return {
+          account,
+          bank: identity.bank,
+          rows: rows.map((r) => ({
+            ...r,
+            merchant: r.payee ?? r.merchant,
+            narration: r.merchant,
+            candidates: r.candidates.map((c) => ({ ...c, merchant: c.payee ?? c.merchant })),
+          })),
+          engine,
+          preview,
+        }
+      if (remembered.size)
+        await tx
+          .insert(rules)
+          .values(
+            [...remembered].map(([merchant, category]) => ({
+              memberId,
+              merchant,
+              category,
+              origin: 'RULE',
+            })),
+          )
+          .onConflictDoUpdate({
+            target: [rules.memberId, rules.merchant],
+            set: { category: sql`excluded.category`, origin: 'RULE' },
+            setWhere: sql`${rules.origin} <> 'MANUAL'`,
+          })
       const last = day(records.at(-1)!.recordedAt),
         balance = records.at(-1)!.balance
       const added = rows.length - used.size
@@ -286,7 +483,7 @@ export class Imports {
           confirmedAt: new Date(),
         })
         .returning({ id: batches.id })
-      for (const { match, candidates, balance, ...row } of rows) {
+      for (const { match, candidates, balance, narration, ...row } of rows) {
         let entryId = match
         if (!entryId)
           entryId = (
@@ -295,11 +492,43 @@ export class Imports {
               .values({ ...row, memberId })
               .returning({ id: entries.id })
           )[0].id
-        else if (!byId.get(entryId)?.account)
-          await tx
-            .update(entries)
-            .set({ account, reference: row.reference })
-            .where(eq(entries.id, entryId))
+        else {
+          const prior = byId.get(entryId)!
+          const patch: Partial<typeof entries.$inferInsert> = {}
+          if ((prior.account?.length ?? 0) < 4 || prior.account === '0000')
+            Object.assign(patch, { account, reference: row.reference })
+          if (prior.source === 'SMS' && !sameKind.has(entryId)) {
+            if (
+              row.paise < 0 &&
+              !prior.note &&
+              prior.classification?.categorySource !== 'MANUAL' &&
+              merchantCategory(row.payee, row.merchant)
+            ) {
+              patch.category = row.category
+              patch.classification = { categorySource: 'STATEMENT', needsReview: false }
+            }
+            if (
+              prior.classification?.categorySource !== 'MANUAL' &&
+              statementDetails(row.merchant, day(row.recordedAt)).party
+            )
+              patch.payee = row.payee
+            if (!prior.note && row.note) {
+              patch.note = row.note
+              if (noteCategory(row.note) && prior.classification?.categorySource !== 'MANUAL') {
+                patch.category = row.category
+                patch.classification = { categorySource: 'STATEMENT', needsReview: false }
+              }
+            }
+            if (
+              row.timeSource === 'bank' &&
+              prior.timeSource !== 'bank' &&
+              day(prior.recordedAt) === day(row.recordedAt)
+            )
+              Object.assign(patch, { recordedAt: row.recordedAt, timeSource: 'bank' })
+          }
+          if (Object.keys(patch).length)
+            await tx.update(entries).set(patch).where(eq(entries.id, entryId))
+        }
         await tx
           .insert(evidence)
           .values({ memberId, batchId: batch.id, entryId, kind, fingerprint: row.sourceKey })
@@ -314,7 +543,10 @@ export class Imports {
             setWhere: sql`${banks.asOf} is null or ${banks.asOf} <= ${last}`,
           })
       else
-        await tx.insert(banks).values({ memberId, suffix: account, name: 'Bank' }).onConflictDoNothing()
+        await tx
+          .insert(banks)
+          .values({ memberId, suffix: account, name: 'Bank' })
+          .onConflictDoNothing()
       return { added, existing: used.size }
     })
   }

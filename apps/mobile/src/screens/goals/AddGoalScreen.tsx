@@ -120,7 +120,7 @@ export default function AddGoalScreen({ navigation }: any) {
 
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: colors.background }}
+      style={{ flex: 1, backgroundColor: 'transparent' }}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScrollView
@@ -128,10 +128,8 @@ export default function AddGoalScreen({ navigation }: any) {
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.emojiDisplay}>{emoji}</Text>
-
         <View style={styles.formGroup}>
-          <Text style={styles.label}>Select Emoji</Text>
+          <Text style={styles.label}>Choose an emoji</Text>
           <View style={styles.emojiGrid}>
             {['🎯', '🚗', '✈️', '🏠', '💍', '💻', '🎓', '🏥', '🏖️', '💰'].map((em) => (
               <TouchableOpacity
@@ -146,8 +144,9 @@ export default function AddGoalScreen({ navigation }: any) {
         </View>
 
         <View style={styles.formGroup}>
-          <Text style={styles.label}>Goal Name *</Text>
+          <Text style={styles.label}>Goal name *</Text>
           <TextInput
+            placeholderTextColor={colors.mutedForeground}
             style={styles.input}
             placeholder="e.g. New Laptop, Vacation to Goa"
             value={name}
@@ -156,8 +155,9 @@ export default function AddGoalScreen({ navigation }: any) {
         </View>
 
         <View style={styles.formGroup}>
-          <Text style={styles.label}>Target Amount (₹) *</Text>
+          <Text style={styles.label}>Target in ₹ *</Text>
           <TextInput
+            placeholderTextColor={colors.mutedForeground}
             style={styles.input}
             placeholder="e.g. 50000"
             value={targetAmount}
@@ -167,7 +167,7 @@ export default function AddGoalScreen({ navigation }: any) {
         </View>
 
         <View style={styles.formGroup}>
-          <Text style={styles.label}>Deadline Date (Optional)</Text>
+          <Text style={styles.label}>Deadline (optional)</Text>
           <TouchableOpacity style={styles.datePicker} onPress={openCalendar} activeOpacity={0.75}>
             <Text style={[styles.datePickerText, !deadline && styles.datePickerPlaceholder]}>
               {formatDisplayDate(deadline)}
@@ -177,8 +177,9 @@ export default function AddGoalScreen({ navigation }: any) {
         </View>
 
         <View style={styles.formGroup}>
-          <Text style={styles.label}>Description (Optional)</Text>
+          <Text style={styles.label}>Description (optional)</Text>
           <TextInput
+            placeholderTextColor={colors.mutedForeground}
             style={[styles.input, styles.textArea]}
             placeholder="e.g. Saving for Apple MacBook Pro 16-inch"
             value={description}
@@ -192,7 +193,7 @@ export default function AddGoalScreen({ navigation }: any) {
           {loading ? (
             <ActivityIndicator color="#ffffff" />
           ) : (
-            <Text style={styles.submitBtnText}>Create Goal</Text>
+            <Text style={styles.submitBtnText}>Create goal</Text>
           )}
         </TouchableOpacity>
 
@@ -270,11 +271,11 @@ const createStyles = (colors: any) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: colors.background,
+      backgroundColor: 'transparent',
     },
     content: {
-      padding: 20,
-      paddingBottom: 40,
+      paddingHorizontal: 20,
+      paddingBottom: 24,
     },
     emojiDisplay: {
       fontSize: 64,
@@ -282,7 +283,7 @@ const createStyles = (colors: any) =>
       marginVertical: 20,
     },
     formGroup: {
-      marginBottom: 20,
+      marginBottom: 16,
     },
     label: {
       fontSize: 14,
@@ -292,19 +293,22 @@ const createStyles = (colors: any) =>
       fontFamily: fonts.bodyBold,
     },
     input: {
-      borderWidth: 1.5,
+      borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 12,
-      padding: 12,
+      borderRadius: 10,
+      minHeight: 42,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
       fontSize: 15,
+      fontFamily: fonts.body,
       color: colors.foreground,
       backgroundColor: colors.card,
     },
     datePicker: {
-      minHeight: 50,
-      borderWidth: 1.5,
+      minHeight: 42,
+      borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 12,
+      borderRadius: 10,
       paddingHorizontal: 12,
       backgroundColor: colors.card,
       flexDirection: 'row',
@@ -337,28 +341,28 @@ const createStyles = (colors: any) =>
       width: 44,
       height: 44,
       borderRadius: 10,
-      borderWidth: 1.5,
+      borderWidth: 1,
       borderColor: colors.border,
       justifyContent: 'center',
       alignItems: 'center',
       backgroundColor: colors.card,
     },
     emojiBtnSelected: {
-      borderColor: colors.foreground,
-      backgroundColor: colors.muted,
+      borderColor: '#ffff99',
+      backgroundColor: '#ffff99',
     },
     emojiText: {
       fontSize: 20,
     },
     submitBtn: {
-      backgroundColor: colors.foreground,
-      borderRadius: 12,
+      backgroundColor: colors.primary,
+      borderRadius: 10,
       padding: 16,
       alignItems: 'center',
       marginTop: 12,
     },
     submitBtnText: {
-      color: colors.card,
+      color: colors.primaryForeground,
       fontSize: 16,
       fontWeight: '700',
       fontFamily: fonts.bodyBold,
@@ -421,7 +425,7 @@ const createStyles = (colors: any) =>
       borderRadius: 18,
     },
     calendarDaySelected: {
-      backgroundColor: colors.foreground,
+      backgroundColor: colors.primary,
     },
     calendarDayText: {
       fontSize: 14,
@@ -429,7 +433,7 @@ const createStyles = (colors: any) =>
       fontFamily: fonts.mono,
     },
     calendarDayTextSelected: {
-      color: colors.card,
+      color: colors.primaryForeground,
       fontWeight: '700',
     },
   })

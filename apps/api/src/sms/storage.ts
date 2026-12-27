@@ -1,8 +1,11 @@
 // Adapter for the Valam SMS service's persistence calls. No separate database.
 import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import { db } from '../accounts'
-import { banks, entries, rules } from '../schema'
-import { day } from '../imports'
+import { banks, entries, rules, pendingAlerts } from '../schema'
+import { day, lock } from '../imports'
+import { saveAlert } from './review'
+import { resolveBank } from '../bank-accounts'
+import { createTransactionHash } from './transactionHashService'
 
 export type Category = string
 export type CategorySource = string
@@ -11,20 +14,20 @@ type Key = { userId: string; identifier: string }
 type Classification = NonNullable<typeof entries.$inferSelect.classification> & { category: string }
 type SMS = {
   smsId: string
+  reference: string | null
   userId: string
-  bankAccountId: string
+  bankName: string
+  accountNumber: string
+  balance: number | null
   source: 'SMS'
   amount: number
   type: string
   description: string
+  payee: string
   dateTime: Date
-  transactionHash: string
+  timeSource: string
+  receivedAt: string
 } & Classification
-const suffix = (n: string) => n.slice(-4).padStart(4, '0')
-const account = (b: typeof banks.$inferSelect) => ({
-  ...b,
-  accountNumber: b.suffix.replace(/^0+/, '') || '0',
-})
 const history = (k: Key) => and(eq(rules.memberId, k.userId), eq(rules.merchant, k.identifier))
 function fields({ category, ...classification }: Classification) {
   return { category, classification }
@@ -32,101 +35,65 @@ function fields({ category, ...classification }: Classification) {
 
 export default {
   importedSms: {
-    findMany({ where }: { where: { userId: string; smsId: { in: string[] } }; select: { smsId: true } }) {
+    findMany({
+      where,
+    }: {
+      where: { userId: string; smsId: { in: string[] } }
+      select: { smsId: true }
+    }) {
       return db
         .select({ smsId: entries.smsId })
         .from(entries)
         .where(and(eq(entries.memberId, where.userId), inArray(entries.smsId, where.smsId.in)))
-    },
-  },
-  bankAccount: {
-    async findFirst({ where }: { where: { userId: string; bankName: string; accountNumber?: string } }) {
-      const [row] = await db
-        .select()
-        .from(banks)
-        .where(
-          and(
-            eq(banks.memberId, where.userId),
-            eq(banks.name, where.bankName),
-            where.accountNumber ? eq(banks.suffix, suffix(where.accountNumber)) : undefined,
-          ),
+        .unionAll(
+          db
+            .select({ smsId: pendingAlerts.smsId })
+            .from(pendingAlerts)
+            .where(
+              and(
+                eq(pendingAlerts.memberId, where.userId),
+                inArray(pendingAlerts.smsId, where.smsId.in),
+              ),
+            ),
         )
-        .limit(1)
-      return row ? account(row) : null
-    },
-    async create({
-      data,
-    }: {
-      data: {
-        userId: string
-        bankName: string
-        accountNumber: string
-        accountType: string
-        balance: number
-      }
-    }) {
-      const [row] = await db
-        .insert(banks)
-        .values({
-          memberId: data.userId,
-          name: data.bankName,
-          suffix: suffix(data.accountNumber),
-          balance: data.balance,
-          asOf: day(),
-        })
-        .onConflictDoUpdate({ target: [banks.memberId, banks.suffix], set: { name: data.bankName } })
-        .returning()
-      return account(row)
-    },
-    async update({
-      where,
-      data,
-    }: {
-      where: { id: string }
-      data: { balance?: number; lastSyncedAt: Date; accountNumber?: string }
-    }) {
-      // A timestamp-only sync has no corresponding bank fields in Valam.
-      if (data.balance == null && !data.accountNumber) {
-        const [row] = await db.select().from(banks).where(eq(banks.id, where.id))
-        return account(row)
-      }
-      const [row] = await db
-        .update(banks)
-        .set({
-          balance: data.balance,
-          asOf: data.balance != null ? day(data.lastSyncedAt) : undefined,
-          suffix: data.accountNumber ? suffix(data.accountNumber) : undefined,
-        })
-        .where(eq(banks.id, where.id))
-        .returning()
-      return account(row)
     },
   },
   transaction: {
     async create({ data: d }: { data: SMS }) {
-      const [bank] = await db
-        .select()
-        .from(banks)
-        .where(and(eq(banks.id, d.bankAccountId), eq(banks.memberId, d.userId)))
-      const [row] = await db
-        .insert(entries)
-        .values({
-          memberId: d.userId,
-          account: bank.suffix,
-          sourceKey: 'sms:' + d.transactionHash,
-          smsId: d.smsId,
+      return db.transaction(async (tx) => {
+        await lock(tx, d.userId)
+        const bank =
+          d.accountNumber === '0000'
+            ? null
+            : await resolveBank(tx, d.userId, d.bankName, d.accountNumber)
+        if (bank && d.balance != null && (!bank.asOf || bank.asOf <= day(d.dateTime))) {
+          await tx
+            .update(banks)
+            .set({ balance: d.balance, asOf: day(d.dateTime) })
+            .where(eq(banks.id, bank.id))
+        }
+        const account = bank?.suffix ?? '0000'
+        const hash = createTransactionHash(
+          d.userId,
+          account,
+          d.amount,
+          d.type,
+          d.dateTime,
+          d.description,
+        )
+        return saveAlert(tx, d.userId, d.smsId, {
+          account,
+          sourceKey: 'sms:' + hash + (d.reference ? ':' + d.reference : ''),
+          reference: d.reference,
           smsType: d.type,
           merchant: d.description,
-          category: d.category,
-          classification: { categorySource: d.categorySource, needsReview: d.needsReview },
+          payee: d.payee,
           paise: d.type === 'INCOME' ? d.amount : -d.amount,
-          source: d.source,
-          recordedAt: d.dateTime,
+          recordedAt: d.dateTime.toISOString(),
+          timeSource: d.timeSource,
+          receivedAt: d.receivedAt,
         })
-        .onConflictDoNothing()
-        .returning({ id: entries.id, description: entries.merchant })
-      if (!row) throw Object.assign(Error('Already imported'), { code: 'P2002' })
-      return row
+      })
     },
     async findFirst({ where }: { where: { id: string } }) {
       const [row] = await db
@@ -152,7 +119,11 @@ export default {
       where,
       data,
     }: {
-      where: { userId: string; id: { not: string }; description: { contains: string; mode: string } }
+      where: {
+        userId: string
+        id: { not: string }
+        description: { contains: string; mode: string }
+      }
       data: Classification
     }) {
       const rows = await db
@@ -184,16 +155,26 @@ export default {
       create: c,
     }: {
       where: { userId_identifier: Key }
-      create: Key & { category: string; source: string; identifierType: IdentifierType; useCount: number }
+      create: Key & {
+        category: string
+        source: string
+        identifierType: IdentifierType
+        useCount: number
+      }
       update: unknown
     }) {
       await db
         .insert(rules)
-        .values({ memberId: c.userId, merchant: c.identifier, category: c.category, origin: c.source })
+        .values({
+          memberId: c.userId,
+          merchant: c.identifier,
+          category: c.category,
+          origin: c.source,
+        })
         .onConflictDoUpdate({
           target: [rules.memberId, rules.merchant],
           set: { category: c.category, origin: c.source, useCount: sql`${rules.useCount}+1` },
-          setWhere: c.source === 'AI' ? ne(rules.origin, 'MANUAL') : undefined,
+          setWhere: c.source === 'MANUAL' ? undefined : ne(rules.origin, 'MANUAL'),
         })
     },
   },

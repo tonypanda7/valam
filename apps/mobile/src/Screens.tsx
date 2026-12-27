@@ -1,12 +1,16 @@
+import { Arch, Banner, BudgetPot } from './components/Planning'
+import { Sheet } from './components/Sheet'
 import { useState } from 'react'
 import { View, Switch } from 'react-native'
 import { Landmark, ReceiptText } from 'lucide-react-native'
 import { Entry, Goal, money, paise, Profile, request, signed, Summary } from './data'
-import { Button, Field, Item, Link, Note, s, T } from './ui'
+import { Button, Field, Item, Link, Note, T, useUI } from './ui'
 import { Choices, useTask } from './Tools'
+import { bankNames, bankNameFor } from '../../api/src/sms/banks'
 
 type Data = { data: Summary }
 function Toggle({ name, value, set }: { name: string; value: boolean; set: (v: boolean) => void }) {
+  const { s } = useUI()
   return (
     <View style={[s.between, { marginVertical: 9 }]}>
       <T style={{ flex: 1 }}>{name}</T>
@@ -23,6 +27,7 @@ export function Preferences({
   save: (p: Profile) => void
   logout: () => Promise<void>
 }) {
+  const { s } = useUI()
   const [settings, set] = useState(profile.settings),
     [erase, confirm] = useState(false)
   const { run, error, pending } = useTask()
@@ -35,14 +40,18 @@ export function Preferences({
         set={(language) => set({ ...settings, language })}
       />
       <T style={s.sub}>Optional Sarvam services · choose what you share</T>
-      <Toggle name="Questions for AI search" value={settings.ai} set={(ai) => set({ ...settings, ai })} />
+      <Toggle
+        name="Questions for AI search"
+        value={settings.ai}
+        set={(ai) => set({ ...settings, ai })}
+      />
       <Toggle
         name="Voice recordings and spoken totals"
         value={settings.voice}
         set={(voice) => set({ ...settings, voice })}
       />
       <Toggle
-        name="Selected PDFs for Vision extraction"
+        name="Sarvam fallback for unreadable statement layouts"
         value={settings.documents}
         set={(documents) => set({ ...settings, documents })}
       />
@@ -74,6 +83,7 @@ export function Preferences({
   )
 }
 export function Insights({ data, profile }: Data & { profile: Profile }) {
+  const { s, colors } = useUI()
   const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10)
   const month = today.slice(0, 7)
   const last = new Date(Date.parse(month + '-01') - 86400000).toISOString().slice(0, 7)
@@ -107,7 +117,7 @@ export function Insights({ data, profile }: Data & { profile: Profile }) {
             </View>
             <View
               style={{
-                backgroundColor: '#145944',
+                backgroundColor: colors.primary,
                 width: `${(100 * total) / data.spent}%`,
                 height: 7,
                 borderRadius: 4,
@@ -137,11 +147,64 @@ export function Insights({ data, profile }: Data & { profile: Profile }) {
     </>
   )
 }
-export function Coverage({ data, refresh }: Data & Refresh) {
+export function Coverage({ data, refresh, formOnly = false }: Data & Refresh & { formOnly?: boolean }) {
+  const { s } = useUI()
   const [name, set] = useState(''),
     [suffix, change] = useState(''),
     [selected, select] = useState('')
   const { run, pending, error } = useTask()
+  const form = (
+    <>
+      <Field
+        label="Search bank name"
+        hideLabel={formOnly}
+        placeholder={formOnly ? 'Bank name' : undefined}
+        value={name}
+        onChangeText={set}
+      />
+      {(!formOnly || !!name) &&
+        name !== bankNameFor(name) &&
+        bankNames
+          .filter(
+            (bank) =>
+              bank.toLowerCase().includes(name.trim().toLowerCase()) || bank === bankNameFor(name),
+          )
+          .slice(0, 5)
+          .map((bank) => <Link key={bank} label={bank} action={() => set(bank)} />)}
+      {!!name &&
+        !bankNameFor(name) &&
+        !bankNames.some((bank) => bank.toLowerCase().includes(name.trim().toLowerCase())) && (
+          <T style={s.sub}>Bank not in the supported list.</T>
+        )}
+      <Field
+        label="Last four digits"
+        hideLabel={formOnly}
+        placeholder={formOnly ? 'Last four digits' : undefined}
+        maxLength={4}
+        value={suffix}
+        onChangeText={change}
+        keyboardType="number-pad"
+      />
+      <Note value={error} />
+      <Button
+        label={
+          formOnly && !data.accounts.some((a) => a.suffix === suffix)
+            ? 'Add account'
+            : 'Add or rename account'
+        }
+        disabled={pending || !bankNameFor(name) || !/^\d{4}$/.test(suffix)}
+        action={() =>
+          run(async () => {
+            await request('imports/account', 'POST', { name, suffix })
+            set('')
+            change('')
+            await refresh()
+          })
+        }
+      />
+    </>
+  )
+  if (formOnly) return form
   const bank = data.rows.filter((r) => r.source !== 'Cash')
   return (
     <>
@@ -160,7 +223,7 @@ export function Coverage({ data, refresh }: Data & Refresh) {
           key={a.suffix}
           title={`${a.name} •• ${a.suffix}`}
           action={() => {
-            set(a.name)
+            set(bankNameFor(a.name) ?? '')
             change(a.suffix)
           }}
           value={a.balance === null ? '—' : signed(a.balance)}
@@ -172,27 +235,7 @@ export function Coverage({ data, refresh }: Data & Refresh) {
         />
       ))}
       <View style={{ height: 18 }} />
-      <Field label="Account name" value={name} onChangeText={set} />
-      <Field
-        label="Last four digits"
-        maxLength={4}
-        value={suffix}
-        onChangeText={change}
-        keyboardType="number-pad"
-      />
-      <Note value={error} />
-      <Button
-        label="Add or rename account"
-        disabled={pending}
-        action={() =>
-          run(async () => {
-            await request('imports/account', 'POST', { name, suffix })
-            set('')
-            change('')
-            await refresh()
-          })
-        }
-      />
+      {form}
       {data.history.map((h) => (
         <View key={h.id} style={{ gap: 5, marginTop: 20 }}>
           <T style={s.bold}>
@@ -233,6 +276,7 @@ export function Coverage({ data, refresh }: Data & Refresh) {
   )
 }
 export function Detail({ data, row, done }: Data & { row: Entry; done: (message: string) => void }) {
+  const { s } = useUI()
   const [merchant, name] = useState(row.merchant),
     [category, choose] = useState(row.category),
     [note, write] = useState(row.note ?? ''),
@@ -347,7 +391,8 @@ export function Detail({ data, row, done }: Data & { row: Entry; done: (message:
   )
 }
 type Refresh = { refresh: () => Promise<void> }
-function Progress({ goal, data, refresh }: Data & Refresh & { goal: Goal }) {
+function Progress({ goal, data, refresh, compact }: Data & Refresh & { goal: Goal; compact?: boolean }) {
+  const { s, colors } = useUI()
   const [value, amount] = useState(''),
     [open, show] = useState(false)
   const { error, run, pending } = useTask()
@@ -370,7 +415,7 @@ function Progress({ goal, data, refresh }: Data & Refresh & { goal: Goal }) {
       amount('')
       show(false)
     })
-  return (
+  const controls = (
     <View style={[s.card, { marginBottom: 12 }]}>
       <View style={s.between}>
         <T style={s.bold}>{goal.name}</T>
@@ -380,12 +425,12 @@ function Progress({ goal, data, refresh }: Data & Refresh & { goal: Goal }) {
         </T>
       </View>
       {!bill && (
-        <View style={{ backgroundColor: '#cedcd2', height: 7, borderRadius: 4 }}>
+        <View style={{ backgroundColor: colors.border, height: 7, borderRadius: 4 }}>
           <View
             style={{
               width: `${Math.min(100, (saved * 100) / goal.amount)}%`,
               height: 7,
-              backgroundColor: '#145944',
+              backgroundColor: colors.primary,
               borderRadius: 4,
             }}
           />
@@ -440,11 +485,28 @@ function Progress({ goal, data, refresh }: Data & Refresh & { goal: Goal }) {
           <Link label="Remove plan" action={() => act('remove')} />
         </>
       )}
-      <Link label={open ? 'Close' : 'Manage'} action={() => show(!open)} />
+      {!compact && <Link label={open ? 'Close' : 'Manage'} action={() => show(!open)} />}
     </View>
+  )
+  if (!compact) return controls
+  return (
+    <>
+      <Arch
+        name={goal.name}
+        fraction={goal.amount ? saved / goal.amount : 0}
+        note={money(goal.amount - saved) + (goal.amount >= saved ? ' left' : ' over')}
+        onPress={() => show(true)}
+      />
+      {open && (
+        <Sheet title={goal.name} onClose={() => show(false)}>
+          {controls}
+        </Sheet>
+      )}
+    </>
   )
 }
 function Forecast({ data }: Data) {
+  const { s } = useUI()
   const snapshots = data.accounts.filter((a) => a.balance !== null)
   const [balance, set] = useState(
       snapshots.length ? String(snapshots.reduce((n, a) => n + (a.balance ?? 0), 0) / 100) : '',
@@ -519,12 +581,21 @@ function Forecast({ data }: Data) {
   )
 }
 export function Plan({
+  mode,
+  back,
   profile,
   data,
   refresh,
   saved,
-}: Data & Refresh & { profile: Profile; saved: (p: Profile) => void }) {
-  const [tab, select] = useState('Overview'),
+}: Data &
+  Refresh & {
+    back: () => void
+    mode: 'Plan' | 'Forecast' | 'Limits'
+    profile: Profile
+    saved: (p: Profile) => void
+  }) {
+  const { s } = useUI()
+  const [tab, select] = useState(mode === 'Limits' ? 'Budget' : 'Overview'),
     [name, set] = useState(''),
     [value, amount] = useState(''),
     [due, date] = useState(''),
@@ -533,102 +604,143 @@ export function Plan({
   const [limit, change] = useState(profile.monthlyLimit ? String(profile.monthlyLimit / 100) : '')
   const { run, error, pending } = useTask()
   const remaining = (profile.monthlyLimit || 0) - data.spent
+  const [sheet, show] = useState<'budget' | 'new' | null>(null)
+  const monthly = (
+    <>
+      {' '}
+      <Field label="Monthly budget" value={limit} onChangeText={change} keyboardType="decimal-pad" />
+      <Button
+        label="Save budget"
+        disabled={pending}
+        action={() =>
+          run(async () => saved(await request('account', 'PATCH', { monthlyLimit: paise(limit) })))
+        }
+      />
+    </>
+  )
+  const create = (
+    <>
+      {' '}
+      <Field
+        label={tab === 'Budget' ? 'Category name' : `${tab} name`}
+        value={name}
+        onChangeText={set}
+      />
+      <Field label="Amount in rupees" value={value} onChangeText={amount} keyboardType="decimal-pad" />
+      {tab !== 'Budget' && (
+        <Field
+          label={tab === 'Goal' ? 'Target date (optional)' : 'Due date'}
+          placeholder="YYYY-MM-DD"
+          value={due}
+          onChangeText={date}
+        />
+      )}
+      {tab === 'Bill' && (
+        <>
+          <Choices items={['Once', 'Monthly']} value={frequency} set={freq} />
+          <Field
+            label="Remind days before (mobile)"
+            value={days}
+            keyboardType="number-pad"
+            onChangeText={lead}
+          />
+        </>
+      )}
+      <Button
+        label={mode === 'Limits' ? 'Add limit' : `Add ${tab.toLowerCase()}`}
+        disabled={pending}
+        action={() =>
+          run(async () => {
+            await request('ledger/plan', 'POST', {
+              action: 'create',
+              kind: tab,
+              name,
+              amount: paise(value),
+              due: tab === 'Budget' ? undefined : due || undefined,
+              frequency,
+              reminder: Number(days),
+            })
+            set('')
+            amount('')
+            date('')
+            select(mode === 'Limits' ? 'Budget' : 'Overview')
+            await refresh()
+            show(null)
+          })
+        }
+      />
+    </>
+  )
+  if (mode === 'Limits') {
+    const close = () => {
+      change(profile.monthlyLimit ? String(profile.monthlyLimit / 100) : '')
+      show(null)
+    }
+    const draft = Math.round(Number(limit) * 100)
+    return (
+      <View style={{ gap: 28 }}>
+        <Banner kind="limits" onBack={back} onAdd={() => show('new')} />
+        <View style={{ paddingHorizontal: 22 }}>
+          <BudgetPot
+            saved={profile.monthlyLimit ?? 0}
+            amount={Number.isFinite(draft) ? draft : 0}
+            spent={data.spent}
+            change={change}
+            dirty={draft !== (profile.monthlyLimit ?? 0)}
+            edit={() => show('budget')}
+          />
+        </View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, paddingHorizontal: 15 }}>
+          {data.plans
+            .filter((g) => g.kind === 'Budget')
+            .map((g) => (
+              <Progress compact key={g.id} goal={g} data={data} refresh={refresh} />
+            ))}
+        </View>
+        {sheet && (
+          <Sheet title={sheet === 'new' ? 'New limit' : 'Monthly budget'} onClose={close}>
+            <Note value={error} />
+            {sheet === 'new' ? create : monthly}
+          </Sheet>
+        )}
+      </View>
+    )
+  }
+  if (mode === 'Forecast') return <Forecast data={data} />
   return (
     <>
-      <T style={s.title}>Plan</T>
-      <Choices items={['Overview', 'Budget', 'Goal', 'Bill', 'Forecast']} value={tab} set={select} />
+      {mode === 'Plan' && (
+        <Choices items={['Overview', 'Budget', 'Goal', 'Bill', 'Forecast']} value={tab} set={select} />
+      )}
       <Note value={error} />
       {tab === 'Forecast' ? (
         <Forecast data={data} />
       ) : tab === 'Overview' ? (
         <>
-          <View style={[s.card, { marginBottom: 15 }]}>
-            <T>
-              {profile.monthlyLimit
-                ? remaining < 0
-                  ? 'Over budget'
-                  : 'Left this month'
-                : 'Spent this month'}
-            </T>
-            <T style={s.amount}>{money(profile.monthlyLimit ? remaining : data.spent)}</T>
-            <T>
-              {money(data.spent)} spent {profile.monthlyLimit ? `of ${money(profile.monthlyLimit)}` : ''}
-            </T>
-          </View>
-          <Field
-            label="Monthly budget in rupees"
-            value={limit}
-            onChangeText={change}
-            keyboardType="decimal-pad"
-          />
-          <Button
-            label="Save budget"
-            disabled={pending}
-            action={() =>
-              run(async () => saved(await request('account', 'PATCH', { monthlyLimit: paise(limit) })))
-            }
-          />
+          {mode === 'Plan' && (
+            <View style={[s.card, { marginBottom: 15 }]}>
+              <T>
+                {profile.monthlyLimit
+                  ? remaining < 0
+                    ? 'Over budget'
+                    : 'Left this month'
+                  : 'Spent this month'}
+              </T>
+              <T style={s.amount}>{money(profile.monthlyLimit ? remaining : data.spent)}</T>
+              <T>
+                {money(data.spent)} spent{' '}
+                {profile.monthlyLimit ? `of ${money(profile.monthlyLimit)}` : ''}
+              </T>
+            </View>
+          )}
+          {monthly}
           <View style={{ height: 18 }} />
           {data.plans.map((g) => (
             <Progress key={g.id} goal={g} data={data} refresh={refresh} />
           ))}
         </>
-      ) : (
-        <>
-          <Field
-            label={tab === 'Budget' ? 'Category name' : `${tab} name`}
-            value={name}
-            onChangeText={set}
-          />
-          <Field
-            label="Amount in rupees"
-            value={value}
-            onChangeText={amount}
-            keyboardType="decimal-pad"
-          />
-          {tab !== 'Budget' && (
-            <Field
-              label={tab === 'Goal' ? 'Target date (optional)' : 'Due date'}
-              placeholder="YYYY-MM-DD"
-              value={due}
-              onChangeText={date}
-            />
-          )}
-          {tab === 'Bill' && (
-            <>
-              <Choices items={['Once', 'Monthly']} value={frequency} set={freq} />
-              <Field
-                label="Remind days before (mobile)"
-                value={days}
-                keyboardType="number-pad"
-                onChangeText={lead}
-              />
-            </>
-          )}
-          <Button
-            label={`Add ${tab.toLowerCase()}`}
-            disabled={pending}
-            action={() =>
-              run(async () => {
-                await request('ledger/plan', 'POST', {
-                  action: 'create',
-                  kind: tab,
-                  name,
-                  amount: paise(value),
-                  due: tab === 'Budget' ? undefined : due || undefined,
-                  frequency,
-                  reminder: Number(days),
-                })
-                set('')
-                amount('')
-                date('')
-                select('Overview')
-                await refresh()
-              })
-            }
-          />
-        </>
-      )}
+      ) : null}
+      {!['Overview', 'Forecast'].includes(tab) && create}
     </>
   )
 }

@@ -1,22 +1,18 @@
+import { Sheet } from '../../components/Sheet'
+import { Reveal } from '../../components/Motion'
+import { Flower, Textile } from '../../components/Art'
 import React, { useState, useCallback } from 'react'
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Alert,
-  ActivityIndicator,
-} from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { View, ScrollView, Pressable, ActivityIndicator, Alert } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
-import { ChevronLeft, Sparkles, ArrowUpRight, ArrowDownLeft } from 'lucide-react-native'
 import { useTheme } from '../../theme/ThemeContext'
-import { fonts, PINE, GREEN } from '../../theme/color'
+import { BLUE, YELLOW } from '../../theme/color'
+import { Label, Action, layout } from '../../components/Design'
+import { Button } from '../../ui'
+import { money } from '../../data'
 import { reviewAPI } from '../../services/api'
 import { CATEGORY_META, REVIEW_CATEGORIES } from '../../theme/categories'
 
-export default function ReviewScreen({ navigation }: any) {
+export default function ReviewScreen() {
   const { colors } = useTheme()
   const [loading, setLoading] = useState(true)
   const [queue, setQueue] = useState<any[]>([])
@@ -24,11 +20,15 @@ export default function ReviewScreen({ navigation }: any) {
   const [applyToAll, setApplyToAll] = useState<Record<string, boolean>>({})
   const [submittingId, setSubmittingId] = useState<string | null>(null)
 
+  const [width, measure] = useState(0)
+  const [focused, focus] = useState<string>()
+  const [done, complete] = useState(0)
   const fetchQueue = async () => {
     try {
       setLoading(true)
       const res = await reviewAPI.getQueue()
       setQueue(res.data.transactions || [])
+      complete(0)
     } catch (err) {
       console.error('Failed to retrieve review queue:', err)
       Alert.alert('Error', 'Failed to retrieve review queue')
@@ -55,6 +55,8 @@ export default function ReviewScreen({ navigation }: any) {
       setSubmittingId(tx.id)
       await reviewAPI.correct(tx.id, category, !!applyToAll[tx.id])
       dismiss(tx.id)
+      complete((n) => n + 1)
+      focus(undefined)
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.message || 'Failed to update category')
     } finally {
@@ -62,256 +64,218 @@ export default function ReviewScreen({ navigation }: any) {
     }
   }
 
-  if (loading && queue.length === 0) {
-    return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
-        <View style={[styles.loader, { backgroundColor: colors.background }]}>
-          <ActivityIndicator size="large" color={PINE} />
-        </View>
-      </SafeAreaView>
-    )
-  }
-
+  const cardWidth = Math.round(width * 0.86)
+  const tx = queue.find((item) => item.id === focused)
+  const active = tx && selected[tx.id]
+  const submitting = !!submittingId
+  if (loading && !queue.length) return <ActivityIndicator color={colors.primary} />
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={() => navigation.goBack()}
-            style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{ gap: 28, paddingHorizontal: 22, paddingBottom: 80 }}
+    >
+      <View onLayout={(e) => measure(e.nativeEvent.layout.width)}>
+        {!queue.length ? (
+          <Reveal
+            style={[
+              layout.center,
+              { minHeight: 320, backgroundColor: BLUE, borderRadius: 22, overflow: 'hidden', gap: 16 },
+            ]}
           >
-            <ChevronLeft size={18} color={colors.foreground} />
-          </TouchableOpacity>
-          <View>
-            <Text style={[styles.titleLg, { color: colors.foreground, fontFamily: fonts.display }]}>
-              AI Review
-            </Text>
-            <Text
-              style={[
-                styles.caption,
-                { color: colors.mutedForeground, marginTop: 1, fontFamily: fonts.body },
-              ]}
-            >
-              Transactions needing your input
-            </Text>
-          </View>
-        </View>
-
-        {queue.length === 0 ? (
-          <View style={{ alignItems: 'center', paddingVertical: 60 }}>
-            <View style={[styles.doneIconWrap, { backgroundColor: GREEN + '18' }]}>
-              <Sparkles size={28} color={GREEN} />
-            </View>
-            <Text style={[styles.bodyBold, { color: colors.foreground, fontFamily: fonts.bodySemi }]}>
-              All caught up!
-            </Text>
-            <Text
-              style={[
-                styles.caption,
-                { color: colors.mutedForeground, marginTop: 4, fontFamily: fonts.body },
-              ]}
-            >
-              No pending transactions to review
-            </Text>
-          </View>
+            <Textile kind="done" />
+            <Label kind="hero" style={{ color: YELLOW }}>
+              ✓
+            </Label>
+            <Label kind="heading" style={{ color: 'white' }}>
+              All caught up
+            </Label>
+          </Reveal>
         ) : (
-          queue.map((tx) => {
-            const isIncome = tx.type === 'INCOME'
-            const isSubmitting = submittingId === tx.id
-            const activeCat = selected[tx.id]
-            const dateLabel = new Date(tx.dateTime).toLocaleDateString('en-IN', {
-              day: 'numeric',
-              month: 'short',
-              ...(tx.hasTime ? ({ hour: 'numeric', minute: '2-digit' } as const) : {}),
-            })
-            return (
-              <View
-                key={tx.id}
-                style={[styles.card, { backgroundColor: colors.card, borderColor: PINE + '30' }]}
-              >
-                <View style={styles.cardTop}>
-                  <View style={{ flex: 1 }}>
-                    <Text
-                      style={[styles.bodyBold, { color: colors.foreground, fontFamily: fonts.bodySemi }]}
-                    >
-                      {tx.description}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.caption,
-                        { color: colors.mutedForeground, marginTop: 2, fontFamily: fonts.body },
-                      ]}
-                    >
-                      {tx.bankAccount?.bankName ?? 'Unknown account'} · {dateLabel}
-                    </Text>
-                    {tx.reviewReason && (
-                      <Text
-                        style={[
-                          styles.caption,
-                          { color: PINE, marginTop: 4, fontFamily: fonts.bodyMedium },
-                        ]}
-                      >
-                        {tx.reviewReason}
-                      </Text>
-                    )}
-                  </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    {isIncome ? (
-                      <ArrowDownLeft size={13} color={GREEN} />
-                    ) : (
-                      <ArrowUpRight size={13} color={colors.foreground} />
-                    )}
-                    <Text
-                      style={[
-                        styles.monoSm,
-                        {
-                          color: isIncome ? GREEN : colors.foreground,
-                          fontFamily: fonts.monoSemi,
-                          marginLeft: 2,
-                        },
-                      ]}
-                    >
-                      {isIncome ? '+' : '−'} ₹
-                      {(Math.abs(tx.amount) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text
+          width > 0 && (
+            <ScrollView
+              horizontal
+              snapToInterval={cardWidth + 10}
+              decelerationRate="fast"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10, paddingRight: width - cardWidth }}
+            >
+              {queue.map((item) => (
+                <View
+                  key={item.id}
                   style={[
-                    styles.labelCaps,
-                    { color: colors.mutedForeground, marginBottom: 8, fontFamily: fonts.bodyBold },
+                    layout.card,
+                    {
+                      padding: 22,
+                      gap: 18,
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                      backgroundColor: colors.card,
+                      width: cardWidth,
+                      minHeight: 420,
+                      justifyContent: 'space-between',
+                    },
                   ]}
                 >
-                  SELECT CATEGORY
-                </Text>
-                <View style={styles.chipsRow}>
-                  {REVIEW_CATEGORIES.map((cat) => {
-                    const active = activeCat === cat
-                    const meta = CATEGORY_META[cat]
-                    return (
-                      <TouchableOpacity
-                        key={cat}
-                        onPress={() => setSelected((p) => ({ ...p, [tx.id]: cat }))}
-                        style={[
-                          styles.chip,
-                          { backgroundColor: active ? colors.foreground : colors.muted },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.chipText,
-                            {
-                              color: active ? colors.card : colors.mutedForeground,
-                              fontFamily: fonts.bodySemi,
-                            },
-                          ]}
-                        >
-                          {meta.label}
-                        </Text>
-                      </TouchableOpacity>
-                    )
-                  })}
-                </View>
-
-                <TouchableOpacity
-                  onPress={() => setApplyToAll((p) => ({ ...p, [tx.id]: !p[tx.id] }))}
-                  style={styles.applyAllRow}
-                  activeOpacity={0.7}
-                >
-                  <View
-                    style={[
-                      styles.checkbox,
-                      {
-                        borderColor: colors.border,
-                        backgroundColor: applyToAll[tx.id] ? colors.foreground : 'transparent',
-                      },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.caption,
-                      { color: colors.mutedForeground, marginLeft: 8, flex: 1, fontFamily: fonts.body },
-                    ]}
-                  >
-                    Apply to similar transactions from this merchant
-                  </Text>
-                </TouchableOpacity>
-
-                <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-                  <TouchableOpacity
-                    onPress={() => handleConfirm(tx)}
-                    disabled={!activeCat || isSubmitting}
-                    style={[
-                      styles.primaryBtn,
-                      { flex: 1, backgroundColor: colors.foreground, opacity: activeCat ? 1 : 0.4 },
-                    ]}
-                  >
-                    {isSubmitting ? (
-                      <ActivityIndicator size="small" color={colors.card} />
-                    ) : (
-                      <Text style={[styles.chipText, { color: colors.card, fontFamily: fonts.bodyBold }]}>
-                        Confirm
-                      </Text>
-                    )}
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => dismiss(tx.id)}
-                    style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.muted }]}
-                  >
-                    <Text
-                      style={[styles.chipText, { color: colors.foreground, fontFamily: fonts.bodyBold }]}
+                  <View style={layout.col}>
+                    <Label kind="heading" style={{ fontWeight: '600' }}>
+                      {item.description}
+                    </Label>
+                    <Label kind="small">
+                      {new Date(item.dateTime).toLocaleDateString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}{' '}
+                      · {item.bankAccount?.bankName}
+                    </Label>
+                  </View>
+                  <View style={layout.center}>
+                    <View style={{ opacity: 0.22 }}>
+                      <Flower size={130} />
+                    </View>
+                    <View
+                      style={{
+                        position: 'absolute',
+                        backgroundColor: BLUE,
+                        borderRadius: 4,
+                        borderTopLeftRadius: 14,
+                        borderBottomRightRadius: 14,
+                        paddingVertical: 4,
+                        paddingHorizontal: 12,
+                        transform: [{ rotate: '-4deg' }],
+                      }}
                     >
-                      Skip
-                    </Text>
-                  </TouchableOpacity>
+                      <Label style={{ fontSize: 22, lineHeight: 26, color: YELLOW }}>
+                        {item.type === 'INCOME' ? '+' : ''}
+                        {money(item.amount)}
+                      </Label>
+                    </View>
+                  </View>
+                  <View style={layout.row}>
+                    <Label kind="small">What was this for?</Label>
+                    <Pressable
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel="More categories and skip"
+                      onPress={() => focus(item.id)}
+                    >
+                      <Label kind="bold" style={{ color: colors.primary }}>
+                        •••
+                      </Label>
+                    </Pressable>
+                  </View>
+                  <View style={{ gap: 10 }}>
+                    {(
+                      [
+                        ['FOOD', 'TRANSPORT'],
+                        ['SHOPPING', 'OTHER'],
+                      ] as const
+                    ).map((pair) => (
+                      <View style={[layout.row, { gap: 10 }]} key={pair[0]}>
+                        {pair.map((cat) => (
+                          <Pressable
+                            key={cat}
+                            accessibilityRole="button"
+                            onPress={() => {
+                              setSelected((p) => ({ ...p, [item.id]: cat }))
+                              focus(item.id)
+                            }}
+                            style={[
+                              layout.button,
+                              {
+                                flex: 1,
+                                borderWidth: 1,
+                                borderColor: colors.border,
+                                minHeight: 46,
+                                backgroundColor: selected[item.id] === cat ? YELLOW : colors.card,
+                              },
+                            ]}
+                          >
+                            <Label style={selected[item.id] === cat && { color: BLUE }}>
+                              {cat === 'FOOD' ? 'Food' : CATEGORY_META[cat].label}
+                            </Label>
+                          </Pressable>
+                        ))}
+                      </View>
+                    ))}
+                  </View>
                 </View>
-              </View>
-            )
-          })
+              ))}
+            </ScrollView>
+          )
         )}
-      </ScrollView>
-    </SafeAreaView>
+      </View>
+      {!!queue.length && (
+        <Reveal key={done}>
+          <Label kind="small" style={{ textAlign: 'center', paddingTop: 12 }}>
+            {done} of {queue.length + done} done · swipe for more
+          </Label>
+        </Reveal>
+      )}
+      {tx && (
+        <Sheet title={tx.description} onClose={() => focus(undefined)}>
+          <Label kind="small">
+            {new Date(tx.dateTime).toLocaleString('en-IN', {
+              day: 'numeric',
+              month: 'short',
+              ...(tx.hasTime ? { hour: 'numeric', minute: '2-digit' } : {}),
+            })}{' '}
+            · {tx.bankAccount?.bankName} · {tx.type === 'INCOME' ? '+' : '−'}
+            {money(tx.amount)}
+          </Label>
+          {!!tx.reviewReason && <Label kind="small">{tx.reviewReason}</Label>}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {REVIEW_CATEGORIES.map((cat) => (
+              <Pressable
+                key={cat}
+                accessibilityRole="button"
+                disabled={submitting}
+                accessibilityState={{ selected: active === cat }}
+                onPress={() => setSelected((p) => ({ ...p, [tx.id]: cat }))}
+                style={[
+                  layout.button,
+                  { paddingHorizontal: 12, backgroundColor: active === cat ? YELLOW : colors.muted },
+                ]}
+              >
+                <Label style={active === cat && { color: BLUE, fontWeight: '600' }}>
+                  {CATEGORY_META[cat].label}
+                </Label>
+              </Pressable>
+            ))}
+          </View>
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: !!applyToAll[tx.id] }}
+            onPress={() => setApplyToAll((p) => ({ ...p, [tx.id]: !p[tx.id] }))}
+            style={layout.row}
+          >
+            <View
+              style={[
+                layout.center,
+                { width: 22, height: 22, borderRadius: 6, borderWidth: 1, borderColor: colors.line },
+              ]}
+            >
+              {applyToAll[tx.id] && <Label>✓</Label>}
+            </View>
+            <Label kind="small" style={{ flex: 1 }}>
+              Apply to similar transactions from this merchant
+            </Label>
+          </Pressable>
+          <Button
+            label={submitting ? 'Saving…' : 'Confirm'}
+            action={() => handleConfirm(tx)}
+            disabled={!active || submitting}
+          />
+          <Action
+            disabled={submitting}
+            onPress={() => {
+              dismiss(tx.id)
+              focus(undefined)
+            }}
+          >
+            Skip
+          </Action>
+        </Sheet>
+      )}
+    </ScrollView>
   )
 }
-
-const styles = StyleSheet.create({
-  loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  scrollContent: { padding: 16, paddingBottom: 32 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 },
-  backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  doneIconWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
-  card: { borderWidth: 1, borderRadius: 16, padding: 16, marginBottom: 12 },
-  cardTop: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginBottom: 10 },
-  chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
-  chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
-  chipText: { fontSize: 12 },
-  applyAllRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(128,128,128,0.2)',
-  },
-  checkbox: { width: 16, height: 16, borderRadius: 4, borderWidth: 1.5 },
-  primaryBtn: { borderRadius: 14, paddingVertical: 12, alignItems: 'center' },
-  titleLg: { fontSize: 24 },
-  bodyBold: { fontSize: 14 },
-  caption: { fontSize: 12 },
-  labelCaps: { fontSize: 10, letterSpacing: 1.2 },
-  monoSm: { fontSize: 13 },
-})

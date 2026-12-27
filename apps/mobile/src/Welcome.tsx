@@ -1,28 +1,14 @@
 import { useState } from 'react'
-import { View } from 'react-native'
-import Svg, { Path, Circle } from 'react-native-svg'
-import { FileUp, ShieldCheck, Wallet, Clock, ArrowRight } from 'lucide-react-native'
-import { Brand, Button, colors, Field, Header, Item, Link, Note, s, T } from './ui'
+import { SplashArt } from './components/Art'
+import { Reveal } from './components/Motion'
+import { View, Pressable, Platform } from 'react-native'
+import { FileUp, ShieldCheck, Wallet, Clock } from 'lucide-react-native'
+import { Brand, Button, Field, Header, Item, Link, Note, T, useUI } from './ui'
 import { request } from './data'
 import { saveToken } from './device'
 
-function Landscape() {
-  return (
-    <Svg width="100%" height={275} viewBox="0 0 330 290">
-      <Circle cx={226} cy={87} r={45} fill="#f7bc78" />
-      <Path fill="#e2ebdc" d="M0 270V180Q55 125 150 200T330 124V270Z" />
-      <Path fill="#94b8a1" d="M0 201Q83 266 186 191T330 180V270H0Z" />
-      <Path fill="#185740" d="M0 270V230Q70 160 229 230L330 260V270Z" />
-      <Path d="M151 224Q123 144 165 60" stroke={colors.ink} strokeWidth={4} fill="none" />
-      <Path
-        fill="#1c664a"
-        d="M145 163Q73 165 52 89Q140 90 145 163M146 125Q162 46 238 47Q224 128 146 125M157 82Q102 64 125 9Q167 28 157 82"
-      />
-      <Path d="M78 111L145 163M208 70L146 125" stroke={colors.paper} fill="none" />
-    </Svg>
-  )
-}
 export function Welcome({ signedIn }: { signedIn: () => Promise<void> }) {
+  const { s, colors } = useUI()
   const [page, show] = useState<'welcome' | 'features' | 'privacy' | 'create' | 'login'>('welcome')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -140,6 +126,45 @@ export function Welcome({ signedIn }: { signedIn: () => Promise<void> }) {
         />
       </>
     )
+  if (page === 'welcome')
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Valam. Make room to grow. Tap to continue"
+        onPress={() => show('features')}
+        style={{
+          flex: 1,
+          marginHorizontal: -22,
+          marginTop: -24,
+          marginBottom: -28,
+          overflow: 'hidden',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: '#fff',
+        }}
+      >
+        <SplashArt />
+        <Reveal style={{ alignItems: 'center', gap: 12 }}>
+          <T
+            style={{
+              fontFamily:
+                Platform.OS === 'web'
+                  ? '"Roboto Condensed","Arial Narrow","HelveticaNeue-CondensedBold",sans-serif'
+                  : Platform.OS === 'android'
+                    ? 'sans-serif-condensed'
+                    : 'HelveticaNeue-CondensedBold',
+              fontSize: 84,
+              lineHeight: 84,
+              fontWeight: '600',
+              color: '#111',
+            }}
+          >
+            VALAM
+          </T>
+          <T style={{ fontSize: 19, color: '#111' }}>Make room to grow</T>
+        </Reveal>
+      </Pressable>
+    )
   return (
     <>
       <View style={s.between}>
@@ -147,21 +172,13 @@ export function Welcome({ signedIn }: { signedIn: () => Promise<void> }) {
         <Link label="Skip →" action={() => show('create')} />
       </View>
       <View style={{ flex: 1, justifyContent: 'center', paddingVertical: 22, gap: 14 }}>
-        {page === 'welcome' ? (
-          <>
-            <Landscape />
-            <T style={[s.title, { fontSize: 38, lineHeight: 43 }]}>Make money{'\n'}make sense.</T>
-            <T style={[s.sub, { fontSize: 16, lineHeight: 24 }]}>
-              See what you spend, from bank statements to the cash in your pocket.
-            </T>
-          </>
-        ) : page === 'features' ? (
+        {page === 'features' ? (
           <>
             <T style={s.title}>One daily habit.</T>
             <Item
               icon={FileUp}
               title="Import a statement"
-              hint="Review PDF, CSV or bank alerts before saving."
+              hint="Choose a PDF or CSV file."
               value="01"
             />
             <Item
@@ -179,7 +196,7 @@ export function Welcome({ signedIn }: { signedIn: () => Promise<void> }) {
           </>
         ) : (
           <>
-            <ShieldCheck color={colors.pine} size={68} />
+            <ShieldCheck color={colors.primary} size={68} />
             <T style={s.title}>You’re in control.</T>
             <T style={s.sub}>
               Only records you choose to add are saved to your account. You don’t need to share your bank
@@ -200,18 +217,15 @@ export function Welcome({ signedIn }: { signedIn: () => Promise<void> }) {
               width: 7,
               borderRadius: 4,
               borderWidth: 1,
-              borderColor: colors.green,
-              backgroundColor: page === p ? colors.green : 'transparent',
+              borderColor: colors.primary,
+              backgroundColor: page === p ? colors.primary : 'transparent',
             }}
           />
         ))}
       </View>
       <Button
-        label={
-          page === 'welcome' ? 'Get started' : page === 'features' ? 'Continue' : 'Create an account'
-        }
-        icon={ArrowRight}
-        action={() => show(page === 'welcome' ? 'features' : page === 'features' ? 'privacy' : 'create')}
+        label={page === 'features' ? 'Continue' : 'Create an account'}
+        action={() => show(page === 'features' ? 'privacy' : 'create')}
       />
       <Link label="I already have an account" action={() => show('login')} />
     </>

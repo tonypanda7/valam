@@ -11,6 +11,8 @@ import {
   date,
   boolean,
   jsonb,
+  primaryKey,
+  foreignKey,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 
@@ -38,6 +40,31 @@ export const sessions = pgTable('sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 })
 
+// Unresolved alerts stay out of spending totals until the user decides.
+export const pendingAlerts = pgTable(
+  'pending_alerts',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    smsId: text('sms_id').notNull(),
+    payment: jsonb().notNull().$type<{
+      account: string
+      reference: string | null
+      merchant: string
+      payee?: string
+      paise: number
+      recordedAt: string
+      timeSource?: string
+      receivedAt?: string
+      smsType: string
+      sourceKey: string
+    }>(),
+  },
+  (t) => [unique().on(t.memberId, t.smsId)],
+)
+
 export const entries = pgTable(
   'entries',
   {
@@ -50,6 +77,8 @@ export const entries = pgTable(
     account: text(),
     reference: text(),
     smsId: text('sms_id'),
+    timeSource: text('time_source'),
+    receivedAt: text('received_at'),
     smsType: text('sms_type'),
     classification: jsonb().$type<{
       categorySource?: string
@@ -59,6 +88,7 @@ export const entries = pgTable(
     }>(),
     note: text(),
     merchant: text().notNull(),
+    payee: text(),
     category: text().notNull(),
     paise: bigint({ mode: 'number' }).notNull(),
     recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),
@@ -180,3 +210,43 @@ export const milestones = pgTable('milestones', {
   amount: integer().notNull(),
   createdAt: created(),
 })
+
+// Chat history is personal data. The composite key makes another member's
+// conversation unreachable even if a chat identifier is guessed.
+export const chats = pgTable(
+  'chats',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    memberId: owner(),
+    createdAt: created(),
+  },
+  (t) => [unique().on(t.memberId, t.id)],
+)
+export const chatMessages = pgTable(
+  'chat_messages',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    memberId: owner(),
+    chatId: uuid('chat_id').notNull(),
+    role: text().notNull(),
+    content: text().notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    index('chat_timeline').on(t.memberId, t.chatId, t.createdAt),
+    foreignKey({
+      columns: [t.memberId, t.chatId],
+      foreignColumns: [chats.memberId, chats.id],
+    }).onDelete('cascade'),
+  ],
+)
+// Daily quota lives in the database so restarts and server instances agree.
+export const assistantUsage = pgTable(
+  'assistant_usage',
+  {
+    memberId: owner(),
+    day: date().notNull(),
+    count: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.memberId, t.day] })],
+)

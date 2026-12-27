@@ -1,5 +1,17 @@
-import { useState, useEffect } from 'react'
-import { View, Pressable, Platform, PermissionsAndroid, Switch } from 'react-native'
+import { Action, Label, layout } from './components/Design'
+import { Flower } from './components/Art'
+import { Reveal, useReducedMotion } from './components/Motion'
+import { BLUE, YELLOW } from './theme/color'
+import { useState, useEffect, useRef } from 'react'
+import {
+  View,
+  ScrollView,
+  TextInput,
+  Pressable,
+  Platform,
+  PermissionsAndroid,
+  Switch,
+} from 'react-native'
 import * as SecureStore from 'expo-secure-store'
 import { syncPreference, type RawSms } from './hooks/useDailySync'
 import { requireOptionalNativeModule } from 'expo'
@@ -13,11 +25,11 @@ import {
   useAudioPlayer,
   useAudioRecorder,
 } from 'expo-audio'
-import { Check, Wallet, Landmark, Mic, Search } from 'lucide-react-native'
+import { Check, Wallet, Landmark, Mic } from 'lucide-react-native'
 import { Entry, money, paise, Profile, request, Summary, signed } from './data'
 import { readBinary, readCsv } from './device'
 import { isBankAlert } from '../../api/src/sms/filter'
-import { Button, colors, Field, Item, Link, Note, s, T } from './ui'
+import { Button, Field, Item, Link, Note, T, useUI } from './ui'
 
 type Done = { done: (message: string) => void }
 export function useTask() {
@@ -46,6 +58,7 @@ export function Choices({
   value: string
   set: (v: string) => void
 }) {
+  const { s, colors } = useUI()
   return (
     <View style={[s.row, { flexWrap: 'wrap', marginVertical: 12 }]}>
       {items.map((v) => (
@@ -53,18 +66,31 @@ export function Choices({
           key={v}
           onPress={() => set(v)}
           style={{
-            backgroundColor: v === value ? colors.pine : colors.soft,
-            padding: 11,
-            borderRadius: 14,
+            backgroundColor: v === value ? YELLOW : colors.muted,
+            paddingHorizontal: 10,
+            minHeight: 44,
+            justifyContent: 'center',
+            alignItems: 'center',
+            flexGrow: 1,
+            borderRadius: 12,
           }}
         >
-          <T style={{ color: v === value ? 'white' : colors.ink, fontSize: 14 }}>{v}</T>
+          <T
+            style={{
+              color: v === value ? BLUE : colors.foreground,
+              fontWeight: v === value ? '600' : '300',
+              fontSize: 15,
+            }}
+          >
+            {v}
+          </T>
         </Pressable>
       ))}
     </View>
   )
 }
 export function Rows({ rows, open }: { rows: Entry[]; open?: (row: Entry) => void }) {
+  const { s } = useUI()
   const [limit, more] = useState(40)
   return rows.length ? (
     <>
@@ -73,7 +99,7 @@ export function Rows({ rows, open }: { rows: Entry[]; open?: (row: Entry) => voi
           key={r.id || r.reference}
           icon={r.source === 'Cash' ? Wallet : Landmark}
           title={r.merchant}
-          hint={`${r.day || r.recordedAt.slice(0, 10)} · ${r.source}${r.verified ? ' ✓' : ''} · ${r.category}${r.pairs?.length ? ' · Linked' : ''}`}
+          hint={`${r.day || paymentDate(r)} · ${r.source}${r.verified ? ' ✓' : ''} · ${r.category}${r.note ? ` · ${r.note}` : ''}${r.pairs?.length ? ' · Linked' : ''}`}
           value={(r.paise > 0 ? '+' : '−') + money(r.paise)}
           action={open ? () => open(r) : undefined}
         />
@@ -181,8 +207,11 @@ export function Cash({ done, profile }: Done & { profile: Profile }) {
   )
 }
 type Preview = Entry & { match?: string; candidates: Entry[]; reference: string }
-type SyncState = { running: boolean; success: number; skipped: number; failed: number }
-function SmsSync({ profile }: { profile: Profile }) {
+type SyncState = { running: boolean; success: number; skipped: number; failed: number; reviews?: Preview[] }
+const paymentDate = (r: Entry) => new Date(Date.parse(r.recordedAt) + 19800000).toISOString().slice(0, 10)
+const paymentLabel = (r: Entry) => [r.merchant, paymentDate(r), `•• ${r.account}`, r.reference].filter(Boolean).join(' · ')
+export function SmsSync({ profile }: { profile: Profile }) {
+  const { s } = useUI()
   const [daily, setDaily] = useState(false)
   useEffect(() => {
     if (Platform.OS === 'android')
@@ -220,8 +249,8 @@ function SmsSync({ profile }: { profile: Profile }) {
   return (
     <>
       <T style={s.sub}>
-        Sync the last 90 days across supported banks. Matching alerts are sent to Valam and processed by
-        Sarvam AI. Transactions are saved automatically.
+        Sync the last 90 days. Valam reads bank alerts with rules first. Sarvam handles
+        unclear alerts and helps categorize payments.
       </T>
       {job && (
         <View style={[s.card, { marginVertical: 16 }]}>
@@ -233,6 +262,20 @@ function SmsSync({ profile }: { profile: Profile }) {
         </View>
       )}
       <Note value={error || status.error?.message || ''} />
+      {job?.reviews?.map(alert => (
+        <View key={alert.id} style={[s.card, { marginVertical: 10 }]}>
+          <T style={s.bold}>{signed(alert.paise)} · {paymentLabel(alert)}</T>
+          <T style={s.sub}>This SMS is not counted yet. Is it a statement payment?</T>
+          {[...alert.candidates.map(c => ({ choice: c.id, label: paymentLabel(c) })),
+            { choice: 'new', label: 'Keep separate' }].map(({ choice, label }) => (
+            <Link key={choice} label={label} action={() => run(async () => {
+              await request('sms/resolve', 'POST', { id: alert.id, choice })
+              await status.refetch()
+              await client.invalidateQueries({ queryKey: ['ledger'] })
+            })} />
+          ))}
+        </View>
+      ))}
       {Platform.OS === 'android' ? (
         <>
           <Button
@@ -303,161 +346,72 @@ function SmsSync({ profile }: { profile: Profile }) {
     </>
   )
 }
-export function Statement({
-  done,
-  profile,
-  initial = 'CSV',
-}: Done & { profile: Profile; initial?: string }) {
-  const [account, change] = useState(''),
-    [kind, mode] = useState(initial),
+export function Statement({ done, profile }: Done & { profile: Profile }) {
+  const { s } = useUI()
+  const [kind, mode] = useState('PDF'),
     [locked, setLocked] = useState(''),
     [password, unlock] = useState('')
-  const [preview, set] = useState<{ rows: Preview[]; data: string; kind: string }>(),
-    [choices, pick] = useState<Record<string, string>>({})
   const { run, pending, error } = useTask()
   async function load() {
-    let data = locked,
-      format = kind
+    let data = locked
     if (!data) {
       const result = await getDocumentAsync({
-        type: kind === 'CSV' ? ['text/csv', 'text/plain', 'application/vnd.ms-excel'] : 'application/pdf',
+        type:
+          kind === 'CSV' ? ['text/csv', 'text/plain', 'application/vnd.ms-excel'] : 'application/pdf',
       })
       if (result.canceled) return
       const file = result.assets[0]
       if ((file.size || 0) > 5000000) throw Error('Choose a file under 5 MB.')
       data = kind === 'CSV' ? await readCsv(file.uri) : await readBinary(file.uri)
-      if (kind === 'Vision') {
-        data = (await request<{ csv: string }>('vision', 'POST', { data })).csv
-        format = 'CSV'
-      }
     }
-    const { rows } = await request<{ rows: Preview[] }>('imports', 'POST', {
-      account,
+    const result = await request<{ added: number; existing: number }>('imports', 'POST', {
+      automatic: true,
       data,
-      kind: format,
+      kind,
+      local: !profile.settings.documents,
       password,
     }).catch((e) => {
-      if (kind === 'PDF' && e.message.includes('PDF password')) setLocked(data)
+      if (kind === 'PDF' && e.message.includes('PDF password')) {
+        setLocked(data)
+        unlock('')
+      }
       throw e
     })
-    setLocked('')
-    pick({})
-    set({
-      rows,
-      data,
-      kind: format,
-    })
-  }
-  if (preview) {
-    const matches = preview.rows.filter((r) => r.match).length
-    const review = preview.rows.filter((r) => r.candidates.length > 0)
-    return (
-      <>
-        <T style={s.title}>Review {preview.rows.length} entries</T>
-        <T style={s.sub}>
-          •• {account} · {matches} matched · {review.length} to review ·{' '}
-          {preview.rows.length - matches - review.length} new
-        </T>
-        {review.map((r) => (
-          <View key={r.reference} style={[s.card, { marginTop: 12 }]}>
-            <T style={s.bold}>
-              {r.merchant} · {signed(r.paise)} · {r.reference}
-            </T>
-            <T>Same payment?</T>
-            {r.candidates.map((c) => (
-              <Link
-                key={c.id}
-                label={`${choices[r.reference] === c.id ? '✓ ' : ''}${c.merchant} · ${c.reference} · ${c.recordedAt.slice(0, 10)}`}
-                action={() => pick({ ...choices, [r.reference]: c.id })}
-              />
-            ))}
-            <Link
-              label={(choices[r.reference] === 'new' ? '✓ ' : '') + 'Keep separate'}
-              action={() => pick({ ...choices, [r.reference]: 'new' })}
-            />
-          </View>
-        ))}
-        <Rows rows={preview.rows} />
-        <Note value={error} />
-        <Button
-          label="Confirm import"
-          disabled={pending || review.some((r) => !choices[r.reference])}
-          action={() =>
-            run(async () => {
-              const saved = await request<{ added: number; existing: number }>('imports', 'POST', {
-                account,
-                data: preview.data,
-                kind: preview.kind,
-                password,
-                confirm: true,
-                choices,
-              })
-              done(`${saved.added} added · ${saved.existing} matched`)
-            })
-          }
-        />
-        <Link label="Discard preview" action={() => set(undefined)} />
-      </>
-    )
+    done(`${result.added} added · ${result.existing} matched`)
   }
   return (
     <>
-      <T style={s.title}>Bring in records.</T>
+      <T style={s.bold}>Statement format</T>
       <Choices
-        items={profile.settings.documents ? ['CSV', 'PDF', 'SMS', 'Vision'] : ['CSV', 'PDF', 'SMS']}
+        items={['PDF', 'CSV']}
         value={kind}
         set={(v) => {
+          if (pending || kind === v) return
           mode(v)
           setLocked('')
           unlock('')
         }}
       />
-      {kind === 'SMS' ? (
-        <SmsSync profile={profile} />
-      ) : (
+      <T style={[s.sub, { marginBottom: 16 }]}>
+        {locked
+          ? 'Enter the password to import this PDF.'
+          : 'Choose a statement. Valam reads the bank and account details and imports the transactions automatically.'}
+      </T>
+      {!!locked && (
         <>
-          <T style={[s.sub, { marginBottom: 16 }]}>
-            {kind === 'PDF'
-              ? 'Choose a bank statement with selectable text. Review the extracted transactions before saving.'
-              : kind === 'Vision'
-                ? 'Send a redacted PDF to Sarvam Document AI. Review all extracted rows before saving.'
-                : 'Oldest first: Date, Description, Reference, Debit, Credit, Balance. Use YYYY-MM-DD.'}
-          </T>
-          <Field
-            label="Last four account digits"
-            maxLength={4}
-            keyboardType="number-pad"
-            value={account}
-            onChangeText={change}
-          />
-          {!!locked && (
-            <>
-              <Field label="PDF password" secureTextEntry value={password} onChangeText={unlock} />
-              <Link
-                label="Choose another PDF"
-                action={() => {
-                  setLocked('')
-                  unlock('')
-                }}
-              />
-            </>
-          )}
-          <Note value={error} />
-          <Button
-            label={
-              pending
-                ? 'Reading…'
-                : locked
-                  ? 'Unlock statement'
-                  : kind === 'Vision'
-                    ? 'Choose PDF for Sarvam'
-                    : `Choose ${kind}`
-            }
-            disabled={pending || !/^\d{4}$/.test(account)}
-            action={() => run(load)}
-          />
+          <Field label="PDF password" secureTextEntry value={password} onChangeText={unlock} />
+          {!pending && <Link label="Choose another PDF" action={() => {
+            setLocked('')
+            unlock('')
+          }} />}
         </>
       )}
+      <Note value={error.includes('PDF password') && (!locked || !error.includes('Incorrect')) ? '' : error} />
+      <Button
+        label={pending ? 'Importing…' : locked ? 'Unlock and import' : `Import ${kind}`}
+        disabled={pending || (!!locked && !password)}
+        action={() => run(load)}
+      />
     </>
   )
 }
@@ -472,6 +426,7 @@ export function Activity({
   ask: boolean
   open: (r: Entry) => void
 }) {
+  const { s, colors } = useUI()
   const [query, set] = useState(''),
     [filter, select] = useState('All'),
     [expanded, expand] = useState(false),
@@ -479,20 +434,248 @@ export function Activity({
     [until, end] = useState(''),
     [direction, choose] = useState('Both'),
     [account, change] = useState('')
-  const [result, answer] = useState<{
+  type Reply = {
     answer: string
     rows: Entry[]
     groups: Record<string, number>
     filters: { from: string; to: string; category?: string; merchant?: string }
-  }>()
+  }
+  const [history, append] = useState<{ question: string; result: Reply }[]>([])
+  const [waiting, waitFor] = useState('')
+  const [voice, toggleVoice] = useState(false)
+  const [details, expandReply] = useState<number | null>(null)
+  const [showError, displayError] = useState(false)
+  const messages = useRef<ScrollView>(null)
+  const reduced = useReducedMotion()
   const player = useAudioPlayer()
   const { run, pending, error } = useTask()
-  const search = (question: string) =>
+  useEffect(() => {
+    if (ask) messages.current?.scrollToEnd({ animated: !reduced })
+  }, [history, waiting, ask, reduced])
+  const search = (question: string) => {
+    if (!question.trim() || pending) return
     run(async () => {
-      set(question)
-      answer(undefined)
-      answer(await request('finance/query', 'POST', { question }))
+      waitFor(question)
+      displayError(true)
+      set('')
+      expandReply(null)
+      try {
+        const result = await request<Reply>('finance/query', 'POST', { question })
+        append((previous) => [...previous, { question, result }])
+      } catch (e) {
+        set((draft) => draft || question)
+        throw e
+      } finally {
+        waitFor('')
+      }
     })
+  }
+  if (ask) {
+    const bot = (size: number) => (
+      <View
+        style={[
+          layout.center,
+          { width: size, height: size, borderRadius: size / 2, backgroundColor: BLUE },
+        ]}
+      >
+        <Flower size={(size * 2) / 3} color={YELLOW} />
+      </View>
+    )
+    const mine = (question: string) => (
+      <View
+        style={{
+          alignSelf: 'flex-end',
+          maxWidth: '85%',
+          paddingVertical: 12,
+          paddingHorizontal: 16,
+          borderRadius: 20,
+          borderBottomRightRadius: 6,
+          backgroundColor: colors.primary,
+        }}
+      >
+        <Label style={{ lineHeight: 22, color: colors.primaryForeground }}>{question}</Label>
+      </View>
+    )
+    return (
+      <>
+        <View style={[layout.row, { marginBottom: 20 }]}>
+          {bot(44)}
+          <View style={[layout.col, { flex: 1 }]}>
+            <Label kind="bold">Valam AI</Label>
+            <Label kind="small">Answers from your payments</Label>
+          </View>
+          {history.length > 0 && (
+            <Action
+              disabled={pending}
+              onPress={() => {
+                append([])
+                expandReply(null)
+                set('')
+                displayError(false)
+              }}
+            >
+              New chat
+            </Action>
+          )}
+        </View>
+        <ScrollView
+          ref={messages}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexGrow: 1, gap: 12, paddingVertical: 8 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {!history.length && !waiting && (
+            <View style={[layout.center, { flex: 1, gap: 16 }]}>
+              {bot(96)}
+              <Label kind="heading" style={{ textAlign: 'center' }}>
+                Hi {profile.name.trim().split(/\s+/)[0] || 'there'}, what would you like to know?
+              </Label>
+            </View>
+          )}
+          {history.map(({ question, result }, i) => (
+            <Reveal key={i} style={layout.section}>
+              {mine(question)}
+              <View
+                style={{
+                  alignSelf: 'flex-start',
+                  maxWidth: '85%',
+                  paddingVertical: 12,
+                  paddingHorizontal: 16,
+                  borderRadius: 20,
+                  borderBottomLeftRadius: 6,
+                  backgroundColor: colors.muted,
+                }}
+              >
+                <Label style={{ lineHeight: 22 }}>{result.answer}</Label>
+                <Action onPress={() => expandReply(i === details ? null : i)}>
+                  {i === details ? 'Hide details' : 'View details ›'}
+                </Action>
+                {profile.settings.voice && (
+                  <Link
+                    label="Read aloud"
+                    action={() =>
+                      run(async () => {
+                        displayError(true)
+                        const { audio } = await request<{ audio: string }>('voice/speak', 'POST', {
+                          text: result.answer,
+                        })
+                        player.replace({ uri: 'data:audio/wav;base64,' + audio })
+                        player.play()
+                      })
+                    }
+                  />
+                )}
+              </View>
+              {details === i && (
+                <View style={s.card}>
+                  <T style={s.sub}>
+                    {result.filters.from} – {result.filters.to} · {result.filters.category}{' '}
+                    {result.filters.merchant}
+                  </T>
+                  {Object.entries(result.groups).map(([k, v]) => (
+                    <View style={s.between} key={k}>
+                      <T>{k}</T>
+                      <T style={s.bold}>{money(v)}</T>
+                    </View>
+                  ))}
+                  <Rows rows={result.rows} open={open} />
+                </View>
+              )}
+            </Reveal>
+          ))}
+          {!!waiting && (
+            <>
+              {mine(waiting)}
+              <Label kind="small">Thinking…</Label>
+            </>
+          )}
+        </ScrollView>
+        <View style={{ gap: 10, paddingTop: 28 }}>
+          {showError && !!error && <Note value={error} />}
+          {voice &&
+            (profile.settings.voice ? (
+              <Voice
+                fill={(q) => {
+                  set(q)
+                  toggleVoice(false)
+                }}
+              />
+            ) : (
+              <T style={s.sub}>Enable voice in Profile to speak a question.</T>
+            ))}
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {[
+              'How much did I spend today?',
+              'Food this month',
+              'What bills are due?',
+              'Spending this month',
+              'Food spending last month',
+              'இந்த மாத செலவு',
+              'इस महीने का खर्च',
+            ].map((q) => (
+              <Pressable
+                key={q}
+                accessibilityRole="button"
+                accessibilityHint={profile.settings.ai ? 'Sarvam search' : 'Local search'}
+                disabled={pending}
+                onPress={() => search(q)}
+                style={[
+                  layout.center,
+                  {
+                    backgroundColor: colors.muted,
+                    borderRadius: 12,
+                    paddingHorizontal: 14,
+                    minHeight: 38,
+                  },
+                ]}
+              >
+                <Label kind="small" style={{ color: colors.foreground }}>
+                  {q}
+                </Label>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <View
+            style={[layout.row, { borderRadius: 28, padding: 6, gap: 6, backgroundColor: colors.muted }]}
+          >
+            <TextInput
+              accessibilityLabel="Message"
+              value={query}
+              onChangeText={set}
+              placeholder="Message Valam AI"
+              placeholderTextColor={colors.mutedForeground}
+              style={[layout.input, { flex: 1, minWidth: 0, color: colors.foreground, borderWidth: 0 }]}
+              onSubmitEditing={() => search(query)}
+              returnKeyType="send"
+            />
+            <Pressable
+              style={layout.button}
+              accessibilityLabel="Voice input"
+              accessibilityRole="button"
+              onPress={() => toggleVoice(!voice)}
+            >
+              <Mic size={18} color={colors.foreground} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send"
+              disabled={pending || !query.trim()}
+              style={[layout.button, { backgroundColor: colors.primary }]}
+              onPress={() => search(query)}
+            >
+              <Label style={{ fontSize: 20, lineHeight: 24, color: colors.primaryForeground }}>↑</Label>
+            </Pressable>
+          </View>
+        </View>
+      </>
+    )
+  }
   const filtered = data.rows.filter(
     (r) =>
       (filter === 'All' || filter === r.source || (filter === 'Verified' && r.verified)) &&
@@ -507,116 +690,43 @@ export function Activity({
   )
   return (
     <>
-      <T style={[s.title, { marginBottom: 18 }]}>{ask ? 'Ask Valam' : 'Activity'}</T>
       <Field
-        label={ask ? 'Ask about your money' : 'Search transactions'}
+        label="Search transactions"
         value={query}
-        onChangeText={(v) => {
-          set(v)
-          answer(undefined)
-        }}
-        placeholder={ask ? 'Food spending this month' : 'Merchant, category or reference'}
-        onSubmitEditing={() => ask && search(query)}
+        onChangeText={set}
+        placeholder="Merchant, category or reference"
       />
-      {!ask ? (
+      <Choices items={['All', 'Cash', 'SMS', 'Statement', 'Verified']} value={filter} set={select} />
+      <Link
+        label={expanded ? 'Hide filters' : 'Date, direction & account'}
+        action={() => expand(!expanded)}
+      />
+      {expanded && (
         <>
-          <Choices items={['All', 'Cash', 'SMS', 'Statement', 'Verified']} value={filter} set={select} />
+          <Choices items={['Both', 'Debit', 'Credit']} value={direction} set={choose} />
+          <Field label="From" placeholder="YYYY-MM-DD" value={from} onChangeText={start} />
+          <Field label="Through" placeholder="YYYY-MM-DD" value={until} onChangeText={end} />
+          <Field
+            label="Account suffix"
+            keyboardType="number-pad"
+            maxLength={4}
+            value={account}
+            onChangeText={change}
+          />
           <Link
-            label={expanded ? 'Hide filters' : 'Date, direction & account'}
-            action={() => expand(!expanded)}
+            label="Clear filters"
+            action={() => {
+              start('')
+              end('')
+              choose('Both')
+              change('')
+              select('All')
+            }}
           />
-          {expanded && (
-            <>
-              <Choices items={['Both', 'Debit', 'Credit']} value={direction} set={choose} />
-              <Field label="From" placeholder="YYYY-MM-DD" value={from} onChangeText={start} />
-              <Field label="Through" placeholder="YYYY-MM-DD" value={until} onChangeText={end} />
-              <Field
-                label="Account suffix"
-                keyboardType="number-pad"
-                maxLength={4}
-                value={account}
-                onChangeText={change}
-              />
-              <Link
-                label="Clear filters"
-                action={() => {
-                  start('')
-                  end('')
-                  choose('Both')
-                  change('')
-                  select('All')
-                }}
-              />
-            </>
-          )}
-          <T style={s.sub}>{filtered.length} records · tap to edit or link</T>
-          <Rows rows={filtered} open={open} />
-        </>
-      ) : (
-        <>
-          <Button
-            label={pending ? 'Working…' : 'Search'}
-            disabled={pending || !query}
-            action={() => search(query)}
-          />
-          <View style={{ height: 10 }} />
-          {profile.settings.voice ? (
-            <Voice
-              fill={(q) => {
-                set(q)
-                answer(undefined)
-              }}
-            />
-          ) : (
-            <T style={s.sub}>Enable voice in Profile to speak a question.</T>
-          )}
-          <Note value={error} />
-          {result ? (
-            <>
-              <View style={[s.card, { marginVertical: 16 }]}>
-                <T style={s.title}>{result.answer}</T>
-                <T style={s.sub}>
-                  {result.filters.from} – {result.filters.to} · {result.filters.category}{' '}
-                  {result.filters.merchant}
-                </T>
-                {Object.entries(result.groups).map(([k, v]) => (
-                  <View style={s.between} key={k}>
-                    <T>{k}</T>
-                    <T style={s.bold}>{money(v)}</T>
-                  </View>
-                ))}
-                {profile.settings.voice && (
-                  <Link
-                    label="Read aloud"
-                    action={() =>
-                      run(async () => {
-                        const { audio } = await request<{ audio: string }>('voice/speak', 'POST', {
-                          text: result.answer,
-                        })
-                        player.replace({ uri: 'data:audio/wav;base64,' + audio })
-                        player.play()
-                      })
-                    }
-                  />
-                )}
-              </View>
-              <Rows rows={result.rows} open={open} />
-            </>
-          ) : (
-            ['Spending this month', 'இந்த மாத செலவு', 'इस महीने का खर्च', 'Food spending last month'].map(
-              (q) => (
-                <Item
-                  key={q}
-                  icon={Search}
-                  title={q}
-                  hint={profile.settings.ai ? 'Sarvam search' : 'Local search'}
-                  action={() => search(q)}
-                />
-              ),
-            )
-          )}
         </>
       )}
+      <T style={s.sub}>{filtered.length} records · tap to edit or link</T>
+      <Rows rows={filtered} open={open} />
     </>
   )
 }
