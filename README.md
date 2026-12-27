@@ -53,7 +53,7 @@ Set `SARVAM_API_KEY` and enable individual services in **Profile**: Sarvam 105B 
 
 In **Import → PDF**, Valam parses the text layer first. Enable **Sarvam fallback** to send unsupported layouts and scans to Document AI. Passwords stay on the Valam server and failed reconciliation cannot be bypassed by the model. CSV files and successfully parsed PDFs stay local; when document sharing is enabled, unclear name fragments can still go to Sarvam. Confirm the encrypted preview within an hour.
 
-Valam extracts the payee separately from the financial fields. Clear names stay as printed. Only uncertain name fragments, stripped of payment details, are sent to Sarvam 105B for name cleanup. Names absent from the fragment are rejected; unresolved entries display the bank name. The original description is preserved separately from the display label and the label does not participate in duplicate detection.
+Valam extracts the payee separately from the financial fields. Clear names stay as printed. Only uncertain name fragments, stripped of payment details, are sent to Sarvam 105B for name cleanup. Valam displays the returned label, including abbreviations and location-like names. If no label is available it displays the bank name. The original description is preserved separately from the display label and the label does not participate in duplicate detection.
 
 With dev running, `npm test` creates and deletes isolated synthetic users. It checks concurrent reimports, ambiguous matches, authorization, reimbursements, three-language queries, planning, forecasts and source deletion.
 

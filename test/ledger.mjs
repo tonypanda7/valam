@@ -16,14 +16,14 @@ const { payeeNames } = require('../apps/api/dist/payee.js')
 let sentNames
 finance.sarvam = async (_path, req) => {
   sentNames = JSON.parse(req.messages[1].content)
-  return { choices: [{ message: { content: JSON.stringify({ names: ['Invented Seller', null, 'GREEN CAFE', 'NOIDA'] }) } }] }
+  return { choices: [{ message: { content: JSON.stringify({ names: ['WEB', 'TN Pollachi', 'Green Café', 'No Real Noida'] }) } }] }
 }
 const names = await payeeNames([
   'UPI/P2M/123456789012/WEB', 'Axis Bank A/c XX1234', 'TN POLLACHI', 'D_KUMAR',
   'UPI/P2M/123456789012/GREEN CAFE NOIDA/demo@upi', 'norealNOIDA', 'WEB',
 ])
 assert.deepEqual(sentNames, ['WEB', 'TN POLLACHI', 'GREEN CAFE NOIDA', 'norealNOIDA'])
-assert.deepEqual(names, [undefined, undefined, undefined, 'D KUMAR', 'GREEN CAFE', undefined, undefined])
+assert.deepEqual(names, ['WEB', undefined, 'TN Pollachi', 'D KUMAR', 'Green Café', 'No Real Noida', 'WEB'])
 assert.equal(extractSms('INR 500 credited to Axis Bank A/c XX1234 on 17-10-26 from DEMO FRIEND; Ref: 987654321012').description, 'DEMO FRIEND')
 assert.equal(extractSms('INR 500 credited to Axis Bank A/c XX1234 on 17-10-26. Ref: CASH DEP').description, 'Credit')
 const { bankReference } = require('../apps/api/dist/reconcile.js')
