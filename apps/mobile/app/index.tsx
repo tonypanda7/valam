@@ -1,3 +1,4 @@
+import { useReducedMotion } from '../src/components/Motion'
 import { useState, useEffect, useRef } from 'react'
 import {
   View,
@@ -13,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { SessionContext } from '../src/hooks/useauth'
 import { useDailySync } from '../src/hooks/useDailySync'
 import { Dock, Navigation, openFromPanel } from '../src/navigation'
-import { Backdrop, LedgerView } from '../src/components/Design'
+import { Backdrop, LedgerView, AccountEditor } from '../src/components/Design'
 import { pending } from '../src/services/api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { displayTime, Profile, request, Summary } from '../src/data'
@@ -42,6 +43,7 @@ type Page =
   | 'Import history'
   | 'Insights'
 export default function Index() {
+  const reduced = useReducedMotion()
   const { s, colors } = useUI()
   const client = useQueryClient()
   const [page, go] = useState<Page>('Home')
@@ -133,6 +135,16 @@ export default function Index() {
     go('Home')
     tell(message)
   }
+  const accountView = (formOnly = false) =>
+    ledger.data && (
+      <Coverage
+        formOnly={formOnly}
+        data={ledger.data}
+        refresh={async () => {
+          await ledger.refetch({ throwOnError: true })
+        }}
+      />
+    )
   function render() {
     if (user.isLoading) return <ActivityIndicator color={colors.primary} />
     if (user.error)
@@ -221,12 +233,7 @@ export default function Index() {
       return (
         <>
           <Header name={active} back={back} />
-          <Coverage
-            data={ledger.data}
-            refresh={async () => {
-              await ledger.refetch({ throwOnError: true })
-            }}
-          />
+          {accountView()}
         </>
       )
     if (active === 'Insights')
@@ -249,6 +256,7 @@ export default function Index() {
       return (
         <Plan
           mode={active}
+          back={back}
           profile={profile}
           data={ledger.data}
           refresh={async () => {
@@ -271,8 +279,8 @@ export default function Index() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           flexGrow: 1,
-          paddingHorizontal: 22,
-          paddingTop: 24,
+          paddingHorizontal: active === 'Limits' ? 0 : 22,
+          paddingTop: active === 'Limits' ? 0 : 24,
           paddingBottom: profile?.onboardedAt ? 120 : 28,
         }}
       >
@@ -281,7 +289,7 @@ export default function Index() {
             <T>{notice}</T>
           </View>
         )}
-        {['Plan', 'Forecast', 'Limits', 'Ask', 'Search'].includes(active) && (
+        {['Plan', 'Forecast', 'Ask', 'Search'].includes(active) && (
           <Header name={active === 'Search' ? 'Search & filters' : active} back={back} />
         )}
         {render()}
@@ -304,7 +312,9 @@ export default function Index() {
       }}
     >
       <LedgerView.Provider value={ledger.data}>
-        <Navigation />
+        <AccountEditor.Provider value={accountView(true)}>
+          <Navigation />
+        </AccountEditor.Provider>
         {!!ledger.error && !ledger.data && active === 'Home' && (
           <View style={[s.card, { position: 'absolute', top: 90, left: 22, right: 22 }]}>
             <Link label="Couldn’t load entries. Retry" action={() => ledger.refetch()} />
@@ -312,7 +322,7 @@ export default function Index() {
           </View>
         )}
         {active !== 'Home' && (
-          <Modal visible animationType="slide" onRequestClose={back}>
+          <Modal visible animationType={reduced ? 'none' : 'slide'} onRequestClose={back}>
             <View style={{ flex: 1, backgroundColor: colors.outside, alignItems: 'center' }}>
               <SafeAreaView
                 style={{

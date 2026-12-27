@@ -1,3 +1,4 @@
+import { MotionPreference } from '../src/components/Motion'
 import Index from './index'
 import { StatusBar } from 'expo-status-bar'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -30,7 +31,9 @@ export default function Layout() {
   return (
     <QueryClientProvider client={client}>
       <ThemeProvider>
-        <AppFrame />
+        <MotionPreference>
+          <AppFrame />
+        </MotionPreference>
       </ThemeProvider>
     </QueryClientProvider>
   )

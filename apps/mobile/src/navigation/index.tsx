@@ -1,3 +1,6 @@
+import { Activity } from '../Tools'
+import { useAuth } from '../hooks/useauth'
+import { useReducedMotion, Reveal } from '../components/Motion'
 import React from 'react'
 import {
   NavigationIndependentTree,
@@ -7,10 +10,10 @@ import {
 } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
-import { View, Pressable, Platform, StatusBar } from 'react-native'
+import { View, Pressable, Platform, StatusBar, KeyboardAvoidingView } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { createNavigationContainerRef, StackActions } from '@react-navigation/native'
-import { Heading, Backdrop, Icon, Label, layout } from '../components/Design'
+import { Heading, Backdrop, Icon, Label, layout, LedgerView } from '../components/Design'
 import InsightsScreen from '../screens/dashboard/InsightsScreen'
 import { useTheme } from '../theme/ThemeContext'
 import DashboardScreen from '../screens/dashboard/DashboardScreen'
@@ -32,7 +35,7 @@ const Tab = createBottomTabNavigator()
 const TAB_ITEMS = [
   { name: 'Dashboard', label: 'Home', icon: 'home' },
   { name: 'Transactions', label: 'Activity', icon: 'activity' },
-  { name: 'AddTransaction', label: 'Add entry', icon: 'add' },
+  { name: 'Ask', label: 'Ask AI', icon: 'ask' },
   { name: 'Insights', label: 'Insights', icon: 'insights' },
   { name: 'Budget', label: 'Budget', icon: 'budget' },
 ] as const
@@ -66,25 +69,29 @@ export function Dock({ current, open }: { current?: string; open: (route: string
       }}
     >
       {TAB_ITEMS.map(({ name, label, icon }) => {
-        const add = icon === 'add',
+        const center = icon === 'ask',
           active = current === name
-        const color = add ? colors.primaryForeground : active ? colors.primary : colors.mutedForeground
+        const color = center
+          ? colors.primaryForeground
+          : active
+            ? colors.primary
+            : colors.mutedForeground
         return (
           <Pressable
             key={name}
-            accessibilityRole={add ? 'button' : 'tab'}
+            accessibilityRole="tab"
             accessibilityLabel={label}
             accessibilityState={{ selected: active }}
             onPress={() => open(name)}
             style={[
               layout.center,
-              add
+              center
                 ? { width: 54, height: 54, borderRadius: 27, backgroundColor: colors.primary }
                 : { width: 58, flexShrink: 1, minHeight: 48, gap: 2 },
             ]}
           >
             <Icon name={icon} color={color} />
-            {!add && (
+            {!center && (
               <Label
                 numberOfLines={1}
                 adjustsFontSizeToFit
@@ -100,16 +107,36 @@ export function Dock({ current, open }: { current?: string; open: (route: string
   )
 }
 
+function AskScreen() {
+  const { user, edit } = useAuth()
+  const data = React.useContext(LedgerView)
+  const { bottom } = useSafeAreaInsets()
+  return (
+    <SafeAreaView edges={['top']} style={{ flex: 1 }}>
+      <Backdrop />
+      <KeyboardAvoidingView
+        style={{ flex: 1, paddingHorizontal: 22, paddingTop: 24, paddingBottom: 120 + bottom }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        {data && (
+          <Activity key={user.email} data={data} profile={user} ask open={(row) => edit(row.id)} />
+        )}
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  )
+}
 function AppTabs() {
+  const reduced = useReducedMotion()
   return (
     <Tab.Navigator
-      screenOptions={{ headerShown: false }}
+      screenOptions={{ headerShown: false, animation: reduced ? 'none' : 'fade' }}
       tabBar={({ state, navigation }) => (
         <Dock current={state.routes[state.index].name} open={(name) => navigation.navigate(name)} />
       )}
     >
       <Tab.Screen name="Dashboard" component={DashboardScreen} />
       <Tab.Screen name="Transactions" component={TransactionsScreen} />
+      <Tab.Screen name="Ask" component={AskScreen} />
       <Tab.Screen name="Insights" component={InsightsScreen} />
       <Tab.Screen name="Budget" component={BudgetScreen} />
     </Tab.Navigator>
@@ -136,7 +163,51 @@ const titles: Record<string, string> = {
 }
 function SecondaryScreen({ route, navigation, children }: any) {
   const { colors } = useTheme()
+  const { bottom } = useSafeAreaInsets()
   if (route.name === 'AppTabs') return children
+  if (['AddGoal', 'AddBill', 'GoalDetail'].includes(route.name)) {
+    const close = () => navigation.goBack()
+    return (
+      <View
+        style={{
+          flex: 1,
+          justifyContent: 'flex-end',
+          backgroundColor: 'rgba(8,20,50,.4)',
+          paddingHorizontal: 12,
+          paddingBottom: bottom + 12,
+        }}
+      >
+        <Pressable accessibilityLabel="Dismiss" onPress={close} style={{ flex: 1 }} />
+        <Reveal
+          rise={20}
+          style={{
+            backgroundColor: colors.card,
+            height: '80%',
+            borderRadius: 28,
+            paddingTop: 14,
+            overflow: 'hidden',
+          }}
+        >
+          <View style={[layout.row, { paddingHorizontal: 20, paddingBottom: 12 }]}>
+            <Label kind="heading" style={{ fontSize: 18 }}>
+              {titles[route.name]}
+            </Label>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              style={layout.button}
+              onPress={close}
+            >
+              <Label kind="bold" style={{ color: colors.primary }}>
+                ✕
+              </Label>
+            </Pressable>
+          </View>
+          {children}
+        </Reveal>
+      </View>
+    )
+  }
   const showDock = !['AddTransaction', 'Review', 'AddGoal', 'AddBill', 'GoalDetail'].includes(route.name)
   return (
     <SafeAreaView
@@ -144,9 +215,11 @@ function SecondaryScreen({ route, navigation, children }: any) {
       style={{ flex: 1, backgroundColor: route.name === 'Settings' ? colors.muted : colors.background }}
     >
       {route.name !== 'Settings' && <Backdrop />}
-      <View style={{ paddingTop: 24, paddingHorizontal: 22, paddingBottom: 28 }}>
-        <Heading back={() => navigation.goBack()}>{titles[route.name] ?? route.name}</Heading>
-      </View>
+      {!['Bills', 'Goals'].includes(route.name) && (
+        <View style={{ paddingTop: 24, paddingHorizontal: 22, paddingBottom: 28 }}>
+          <Heading back={() => navigation.goBack()}>{titles[route.name] ?? route.name}</Heading>
+        </View>
+      )}
       {children}
       {showDock && (
         <Dock
@@ -163,6 +236,7 @@ function SecondaryScreen({ route, navigation, children }: any) {
 }
 
 export const Navigation = () => {
+  const reduced = useReducedMotion()
   const { colors, dark } = useTheme()
   const navTheme = {
     ...(dark ? DarkTheme : DefaultTheme),
@@ -184,15 +258,23 @@ export const Navigation = () => {
           translucent={true}
         />
         <Stack.Navigator
-          screenOptions={{ headerShown: false }}
+          screenOptions={{ headerShown: false, animation: reduced ? 'none' : 'default' }}
           screenLayout={(props) => <SecondaryScreen {...props} />}
         >
           <Stack.Screen name="AppTabs" component={AppTabs} />
           <Stack.Screen name="Settings" component={SettingsScreen} />
           <Stack.Screen name="AddTransaction" component={AddTransactionScreen} />
-          <Stack.Screen name="GoalDetail" component={GoalDetailScreen} />
-          <Stack.Screen name="AddGoal" component={AddGoalScreen} />
-          <Stack.Screen name="AddBill" component={AddBillScreen} />
+          <Stack.Group
+            screenOptions={{
+              presentation: 'transparentModal',
+              animation: reduced ? 'none' : 'fade',
+              contentStyle: { backgroundColor: 'transparent' },
+            }}
+          >
+            <Stack.Screen name="GoalDetail" component={GoalDetailScreen} />
+            <Stack.Screen name="AddGoal" component={AddGoalScreen} />
+            <Stack.Screen name="AddBill" component={AddBillScreen} />
+          </Stack.Group>
           <Stack.Screen name="Accounts" component={AccountsScreen} />
           <Stack.Screen name="Review" component={ReviewScreen} />
           <Stack.Screen name="Goals" component={GoalsScreen} />

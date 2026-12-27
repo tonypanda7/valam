@@ -1,3 +1,4 @@
+import { Textile, Flower } from './Art'
 import React, { createContext, useId } from 'react'
 import {
   Platform,
@@ -20,6 +21,9 @@ import type { Summary } from '../data'
 // Screens share the signed-in ledger already loaded by the app.
 export const LedgerView = createContext<Summary | undefined>(undefined)
 
+// Reuse the import screen's existing account form and refresh callback in Accounts.
+export const AccountEditor = createContext<React.ReactNode>(null)
+
 const paths = {
   home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   activity: 'M8 6h12M8 12h12M8 18h12M4 6h0M4 12h0M4 18h0',
@@ -37,7 +41,7 @@ export function Icon({ name, color, size = 21 }: { name: IconName; color: string
       <Path
         d={paths[name]}
         stroke={color}
-        strokeWidth={size === 30 ? 1.4 : 1.6}
+        strokeWidth={size >= 30 ? 1.4 : 1.6}
         strokeLinecap="round"
         strokeLinejoin="round"
         fill="none"
@@ -74,14 +78,20 @@ function Glow({
 }
 
 export function Backdrop() {
-  const { colors } = useTheme()
+  const { colors, dark } = useTheme()
   return (
     <View
       pointerEvents="none"
       style={[StyleSheet.absoluteFill, { overflow: 'hidden', backgroundColor: colors.background }]}
     >
-      <Glow radius={180} color="#ffff78" opacity={0.85} position={{ left: '105%', top: 0 }} />
+      <Glow
+        radius={180}
+        color="#ffff78"
+        opacity={dark ? 0.22 : 0.85}
+        position={{ left: '105%', top: 0 }}
+      />
       <Glow radius={160} color={BLUE} opacity={0.17} position={{ left: '-8%', top: '46%' }} />
+      <Textile kind="page" />
     </View>
   )
 }
@@ -94,10 +104,10 @@ export const layout = StyleSheet.create({
   section: { gap: 12 },
   card: { borderRadius: 22, padding: 18, gap: 12 },
   input: {
-    height: 48,
-    borderRadius: 12,
+    height: 42,
+    borderRadius: 10,
     borderWidth: 1,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     fontFamily: fonts.body,
     fontWeight: '300',
     fontSize: 15,
@@ -152,6 +162,16 @@ export function Label({ kind = 'body', style, ...props }: TextProps & { kind?: k
       ]}
       {...props}
     />
+  )
+}
+export function SectionTitle({ children }: React.PropsWithChildren) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Flower />
+      <Label kind="heading" style={{ fontSize: 18, lineHeight: 22 }}>
+        {children}
+      </Label>
+    </View>
   )
 }
 export function Heading({ children, back }: { children: React.ReactNode; back?: () => void }) {
@@ -289,7 +309,7 @@ type TileProps = {
 }
 export function Tile({ title, subtitle, icon, accent, wide, onPress }: TileProps) {
   const { colors } = useTheme()
-  const compact = useWindowDimensions().width < 385
+  const compact = useWindowDimensions().width < 350
   const color =
     accent === 'primary' ? colors.primaryForeground : accent === 'yellow' ? BLUE : colors.foreground
   return (

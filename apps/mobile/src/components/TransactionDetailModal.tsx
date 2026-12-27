@@ -1,12 +1,13 @@
+import { Sheet } from './Sheet'
 import React, { useState } from 'react'
-import { View, Modal, Pressable, ActivityIndicator, Platform } from 'react-native'
+import { View, Pressable, ActivityIndicator } from 'react-native'
 import { useTheme } from '../theme/ThemeContext'
 import { useAuth } from '../hooks/useauth'
 import { transactionAPI } from '../services/api'
 import { BLUE, YELLOW } from '../theme/color'
 import { REVIEW_CATEGORIES, categoryMeta } from '../theme/categories'
 import { money } from '../data'
-import { Action, Heading, Hero, Label, Page, layout } from './Design'
+import { Action, Label, layout } from './Design'
 import type { Transaction } from './TransactionCard'
 interface Props {
   visible: boolean
@@ -21,7 +22,7 @@ export default function TransactionDetailModal({ visible, transaction, onClose, 
   const [showDropdown, setShowDropdown] = useState(false)
   const [savingCategory, setSavingCategory] = useState<string | null>(null)
 
-  if (!transaction) return null
+  if (!transaction || !visible) return null
 
   const handleCategoryChange = async (catValue: string) => {
     if (catValue === transaction.category) {
@@ -61,85 +62,82 @@ export default function TransactionDetailModal({ visible, transaction, onClose, 
     setShowDropdown(false)
     onClose()
   }
+  const income = transaction.type === 'INCOME'
+  const row = [layout.row, { paddingVertical: 12, borderBottomWidth: 1, borderColor: colors.muted }]
   return (
-    <Modal animationType="fade" visible={visible} onRequestClose={close}>
-      <View style={{ flex: 1, alignItems: 'center', backgroundColor: colors.outside }}>
-        <View style={{ width: '100%', maxWidth: Platform.OS === 'web' ? 420 : undefined, flex: 1 }}>
-          <Page>
-            <Heading back={close}>Payment</Heading>
-            <Hero
-              label={transaction.description}
-              value={(transaction.type === 'INCOME' ? '+' : '−') + money(transaction.amount)}
-            />
-            <View style={[layout.card, { backgroundColor: colors.muted }]}>
-              <View style={layout.row}>
-                <Label>Date</Label>
-                <Label kind="bold" style={{ flexShrink: 1, textAlign: 'right' }}>
-                  {formatDateTime(transaction.dateTime)}
-                </Label>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setShowDropdown(!showDropdown)}
-                style={layout.row}
-              >
-                <Label>Category</Label>
-                <Label kind="bold" style={{ color: colors.primary }}>
-                  {categoryMeta(transaction.category).label} ›
-                </Label>
-              </Pressable>
-              {showDropdown && (
-                <View style={{ gap: 4 }}>
-                  {REVIEW_CATEGORIES.map((cat) => (
-                    <Pressable
-                      key={cat}
-                      onPress={() => handleCategoryChange(cat)}
-                      disabled={!!savingCategory}
-                      style={[
-                        layout.button,
-                        { backgroundColor: cat === transaction.category ? YELLOW : colors.card },
-                      ]}
-                    >
-                      {savingCategory === cat ? (
-                        <ActivityIndicator />
-                      ) : (
-                        <Label style={cat === transaction.category && { color: BLUE }}>
-                          {categoryMeta(cat).label}
-                        </Label>
-                      )}
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-              <View style={layout.row}>
-                <Label>Account</Label>
-                <Label kind="bold" style={{ flexShrink: 1 }}>
-                  {transaction.bankAccount?.bankName ?? 'Unknown account'}
-                </Label>
-              </View>
-              <View style={layout.row}>
-                <Label>Categorized by</Label>
-                <Label kind="bold">
-                  {transaction.categorySource === 'AI'
-                    ? 'AI'
-                    : transaction.categorySource === 'STATEMENT'
-                      ? 'Statement'
-                      : 'Manual entry'}
-                </Label>
-              </View>
-              {!!transaction.note && <Label>{transaction.note}</Label>}
-            </View>
-            <Action
-              onPress={() => {
-                close()
-                edit(transaction.id)
-              }}
-            >
-              Edit details &amp; link payments ›
-            </Action>
-          </Page>
-        </View>
+    <Sheet muted title={income ? 'Received' : 'Paid'} onClose={close}>
+      <View style={layout.col}>
+        <Label
+          kind="hero"
+          style={{ fontSize: 34, lineHeight: 40, color: income ? colors.primary : colors.foreground }}
+        >
+          {income ? '+' : '−'}
+          {money(transaction.amount)}
+        </Label>
+        <Label style={{ fontSize: 18, lineHeight: 23 }}>{transaction.description}</Label>
       </View>
-    </Modal>
+      <View>
+        <View style={row}>
+          <Label>Date</Label>
+          <Label kind="bold" style={{ flexShrink: 1, textAlign: 'right' }}>
+            {formatDateTime(transaction.dateTime)}
+          </Label>
+        </View>
+        <Pressable accessibilityRole="button" onPress={() => setShowDropdown(!showDropdown)} style={row}>
+          <Label>Category</Label>
+          <Label kind="bold" style={{ color: colors.primary }}>
+            {categoryMeta(transaction.category).label} ›
+          </Label>
+        </Pressable>
+        {showDropdown && (
+          <View style={{ gap: 4 }}>
+            {REVIEW_CATEGORIES.map((cat) => (
+              <Pressable
+                key={cat}
+                onPress={() => handleCategoryChange(cat)}
+                disabled={!!savingCategory}
+                style={[
+                  layout.button,
+                  { backgroundColor: cat === transaction.category ? YELLOW : colors.card },
+                ]}
+              >
+                {savingCategory === cat ? (
+                  <ActivityIndicator />
+                ) : (
+                  <Label style={cat === transaction.category && { color: BLUE }}>
+                    {categoryMeta(cat).label}
+                  </Label>
+                )}
+              </Pressable>
+            ))}
+          </View>
+        )}
+        <View style={row}>
+          <Label>Account</Label>
+          <Label kind="bold" style={{ flexShrink: 1 }}>
+            {transaction.bankAccount?.bankName ?? 'Unknown account'}
+          </Label>
+        </View>
+        <View style={row}>
+          <Label>Categorized by</Label>
+          <Label kind="bold">
+            {transaction.categorySource === 'AI'
+              ? 'AI'
+              : transaction.categorySource === 'STATEMENT'
+                ? 'Statement'
+                : 'Manual entry'}
+          </Label>
+        </View>
+        {!!transaction.note && <Label>{transaction.note}</Label>}
+      </View>
+      <Action
+        onPress={() => {
+          close()
+          edit(transaction.id)
+        }}
+      >
+        Edit details &amp; link payments ›
+      </Action>
+    </Sheet>
   )
 }

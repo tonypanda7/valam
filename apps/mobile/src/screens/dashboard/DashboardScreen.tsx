@@ -1,3 +1,6 @@
+import { LinearGradient } from 'expo-linear-gradient'
+import { Reveal } from '../../components/Motion'
+import { Textile } from '../../components/Art'
 import React, { useCallback, useContext, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
@@ -9,6 +12,8 @@ import { money, type Entry } from '../../data'
 import TransactionDetailModal from '../../components/TransactionDetailModal'
 import TransactionCard, { payment, type Transaction } from '../../components/TransactionCard'
 import {
+  SectionTitle,
+  Icon,
   Action,
   Grid,
   GridRow,
@@ -25,7 +30,17 @@ function dayKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-function Week({ rows, today }: { rows: Entry[]; today: Date }) {
+function Week({
+  rows,
+  today,
+  selectedDay,
+  onSelect,
+}: {
+  rows: Entry[]
+  today: Date
+  selectedDay: string
+  onSelect: (key: string) => void
+}) {
   const { colors, dark } = useTheme()
   const todayIndex = (today.getDay() + 6) % 7
   const size = Math.max(24, Math.min(38, Math.floor((useWindowDimensions().width - 68) / 7) - 6))
@@ -42,18 +57,30 @@ function Week({ rows, today }: { rows: Entry[]; today: Date }) {
   return (
     <View style={[layout.row, { gap: 4 }]}>
       {days.map(({ name, date, key, current, amount }) => {
-        const fraction = amount / max
+        const fraction = Math.max(0, amount / max)
+        const picked = selectedDay === key
         return (
-          <View
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => onSelect(key)}
+            accessibilityState={{ selected: picked }}
             key={key}
             style={{ flex: 1, alignItems: 'center', gap: 4 }}
             accessibilityLabel={`${name} ${date.getDate()}, ${money(amount)}`}
           >
-            <Label numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 12, lineHeight: 15 }}>
+            <Label
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={{
+                fontSize: 12,
+                lineHeight: 15,
+                ...(picked && { fontWeight: '600', color: colors.primary }),
+              }}
+            >
               {current ? 'Today' : name}
             </Label>
             <View>
-              {current && (
+              {picked && (
                 <View
                   style={{
                     position: 'absolute',
@@ -92,15 +119,15 @@ function Week({ rows, today }: { rows: Entry[]; today: Date }) {
                 <Label
                   style={{
                     fontSize: 14,
-                    color: fraction > 0.5 ? BLUE : colors.foreground,
-                    fontWeight: current ? '700' : '300',
+                    color: fraction > 0.5 ? BLUE : picked ? colors.primary : colors.foreground,
+                    fontWeight: picked ? '700' : '300',
                   }}
                 >
                   {date.getDate()}
                 </Label>
               </View>
             </View>
-          </View>
+          </Pressable>
         )
       })}
     </View>
@@ -130,6 +157,12 @@ export default function DashboardScreen({ navigation }: any) {
     }, [revision]),
   )
   const today = new Date()
+  const [day, setDay] = useState<string>()
+  const monday = new Date(today)
+  monday.setDate(today.getDate() - ((today.getDay() + 6) % 7))
+  const selectedDay = day && day >= dayKey(monday) ? day : dayKey(today)
+  const isToday = selectedDay === dayKey(today)
+  const date = new Date(selectedDay + 'T12:00:00')
   const names = user.name.trim().split(/\s+/)
   const initials = names
     .slice(0, 2)
@@ -162,13 +195,12 @@ export default function DashboardScreen({ navigation }: any) {
   const spent = all
     ? data.spent
     : rows.reduce((sum, r) => sum + (r.day.startsWith(month) ? r.net : 0), 0)
-  const limit = user.monthlyLimit
+
   const dues = data.plans
     .filter((p) => p.kind === 'Bill' && !p.completed)
     .sort((a, b) => a.due.localeCompare(b.due))
-  const recent = rows.slice(0, 4)
-  const yesterday = new Date(today)
-  yesterday.setDate(today.getDate() - 1)
+  const payments = rows.filter((r) => r.day === selectedDay)
+  const daily = payments.reduce((sum, r) => sum + r.net, 0)
   return (
     <Page>
       <View style={layout.row}>
@@ -196,9 +228,18 @@ export default function DashboardScreen({ navigation }: any) {
           accessibilityRole="button"
           accessibilityLabel="Profile"
           onPress={() => navigation.navigate('Settings')}
-          style={[layout.button, { backgroundColor: colors.muted, paddingHorizontal: 14 }]}
+          style={{ borderRadius: 22, boxShadow: '0 0 0 3px ' + YELLOW }}
         >
-          <Label>{initials}</Label>
+          <LinearGradient
+            colors={[BLUE, '#4f86e0']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[layout.center, { width: 44, height: 44, borderRadius: 22 }]}
+          >
+            <Label kind="bold" style={{ color: YELLOW }}>
+              {initials}
+            </Label>
+          </LinearGradient>
         </Pressable>
       </View>
       <View style={{ gap: 10, alignItems: 'center' }}>
@@ -236,47 +277,79 @@ export default function DashboardScreen({ navigation }: any) {
             </Pressable>
           ))}
         </ScrollView>
-        <Hero
-          large
-          label={all ? 'Total spent across all accounts' : 'Spent from ' + account.name}
-          value={money(spent)}
-        />
-        <Label kind="small">
-          {all
-            ? limit
-              ? `${money(Math.max(0, limit - spent))} left of ${money(limit)}`
-              : 'Spent this month'
-            : `${data.spent ? Math.round((spent / data.spent) * 100) : 0}% of all spending`}
-        </Label>
-      </View>
-      <Week rows={rows} today={today} />
-      <Grid>
-        <GridRow>
-          <Tile
-            title="Add an entry"
-            subtitle="Cash, card or account"
-            icon="add"
-            wide
-            accent="primary"
-            onPress={() => navigation.navigate('AddTransaction')}
+        <Reveal key={account.id + selectedDay} style={{ alignItems: 'center', gap: 10 }}>
+          <Hero
+            large
+            label={
+              isToday
+                ? 'Spent today'
+                : 'Spent on ' + date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })
+            }
+            value={money(daily)}
           />
-          <Tile title="Sync SMS" icon="sync" onPress={() => tools('SMS')} />
-        </GridRow>
+          <Label kind="small">{money(spent)} this month</Label>
+        </Reveal>
+      </View>
+      <Week rows={rows} today={today} selectedDay={selectedDay} onSelect={setDay} />
+      <Grid>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => navigation.navigate('AddTransaction')}
+          style={({ pressed }) => [
+            layout.row,
+            { minHeight: 136, backgroundColor: BLUE, padding: 22, opacity: pressed ? 0.9 : 1 },
+          ]}
+        >
+          <Textile kind="entry" />
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,.3)', 'transparent', 'transparent', 'rgba(0,20,70,.42)']}
+            locations={[0, 0.04, 0.94, 1]}
+            style={{ position: 'absolute', inset: 0 }}
+          />
+          <View style={[layout.col, { flex: 1 }]}>
+            <Label kind="bold" style={{ fontSize: 24, lineHeight: 30, color: '#fff' }}>
+              Add an entry
+            </Label>
+            <Label style={{ fontSize: 13, lineHeight: 16, color: '#fff' }}>Cash, card or account</Label>
+          </View>
+          <Icon name="add" size={52} color="#fff" />
+        </Pressable>
         <GridRow>
           <Tile title="Import" icon="imp" onPress={() => tools('Import')} />
           <Tile
-            title={pending + ' to review'}
+            title={pending ? pending + ' to review' : 'All reviewed ✓'}
             subtitle="Categories"
             icon="activity"
             accent="yellow"
             onPress={() => navigation.navigate('Review')}
           />
-          <Tile title="Ask" icon="ask" onPress={() => tools('Ask')} />
         </GridRow>
       </Grid>
       <View style={layout.section}>
+        <SectionTitle>
+          {isToday
+            ? 'Today’s payments'
+            : 'Payments on ' + date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+        </SectionTitle>
+        <Reveal key={'list' + account.id + selectedDay}>
+          {payments.map((r) => (
+            <TransactionCard
+              key={r.id}
+              transaction={firstPage.find((t) => t.id === r.id) ?? payment(r, data.accounts)}
+              onPress={setSelected}
+            />
+          ))}
+          {!payments.length && (
+            <Label kind="small" style={{ marginVertical: 13 }}>
+              Nothing recorded on this day.
+            </Label>
+          )}
+        </Reveal>
+      </View>
+      <View style={layout.section}>
         <View style={layout.row}>
-          <Label kind="heading">Upcoming dues</Label>
+          <SectionTitle>Upcoming dues</SectionTitle>
           <Action onPress={() => navigation.navigate('Bills')}>View all ›</Action>
         </View>
         <View style={[layout.card, { backgroundColor: colors.muted }]}>
@@ -286,36 +359,11 @@ export default function DashboardScreen({ navigation }: any) {
           {!dues.length && <Label>Nothing due</Label>}
         </View>
       </View>
-      <View style={layout.section}>
-        <View style={layout.row}>
-          <Label kind="heading">Recent payments</Label>
-          <Action onPress={() => navigation.navigate('Transactions')}>View all ›</Action>
-        </View>
-        <View>
-          {recent.map((r, i) => (
-            <React.Fragment key={r.id}>
-              {r.day !== recent[i - 1]?.day && (
-                <Label kind="small">
-                  {r.day === dayKey(today)
-                    ? 'Today'
-                    : r.day === dayKey(yesterday)
-                      ? 'Yesterday'
-                      : new Date(r.day + 'T12:00:00').toLocaleDateString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                        })}
-                </Label>
-              )}
-              <TransactionCard
-                transaction={all && firstPage[i]?.id === r.id ? firstPage[i] : payment(r, data.accounts)}
-                onPress={setSelected}
-              />
-            </React.Fragment>
-          ))}
-          {!recent.length && <Label kind="small">No payments yet.</Label>}
-        </View>
+      <View style={[layout.row, { flexWrap: 'wrap' }]}>
+        <Action onPress={() => tools('SMS')}>Sync SMS</Action>
+        <Action onPress={() => navigation.navigate('Transactions')}>All payments ›</Action>
+        <Action onPress={() => tools('Add cash')}>Add cash</Action>
       </View>
-      <Action onPress={() => tools('Add cash')}>Add cash</Action>
       <TransactionDetailModal
         visible={!!selected}
         transaction={selected}

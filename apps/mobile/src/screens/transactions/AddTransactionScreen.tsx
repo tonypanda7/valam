@@ -30,6 +30,7 @@ const CATEGORIES = [
 
 export default function AddTransactionScreen({ navigation, route }: any) {
   const { colors } = useTheme()
+  const [stripWidth, measure] = useState(0)
   const [choosing, setChoosing] = useState(false)
   const [notesOpen, setNotesOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -119,7 +120,7 @@ export default function AddTransactionScreen({ navigation, route }: any) {
   const account = accounts.find((a) => a.id === bankAccountId)
   const input = [
     layout.input,
-    { color: colors.foreground, borderColor: colors.line, backgroundColor: colors.card },
+    { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.card },
   ]
   const accountName = (a: any) =>
     a.accountType === 'CASH' ? a.bankName : a.bankName + ' ••' + a.accountNumber.slice(-4)
@@ -154,7 +155,7 @@ export default function AddTransactionScreen({ navigation, route }: any) {
               style={[
                 layout.input,
                 layout.row,
-                { borderColor: colors.line, backgroundColor: colors.card },
+                { borderColor: colors.border, backgroundColor: colors.card },
               ]}
             >
               <Label>{account ? accountName(account) : 'Select account'}</Label>
@@ -199,6 +200,7 @@ export default function AddTransactionScreen({ navigation, route }: any) {
               placeholder="0"
               placeholderTextColor={colors.foreground}
               style={{
+                height: 51,
                 fontSize: amountSize,
                 fontWeight: '600',
                 fontFamily: fonts.display,
@@ -218,7 +220,12 @@ export default function AddTransactionScreen({ navigation, route }: any) {
           value={description}
           onChangeText={setDescription}
         />
-        <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          onLayout={(e) => measure(e.nativeEvent.layout.width)}
+          contentContainerStyle={{ gap: 8 }}
+        >
           {CATEGORIES.map((cat) => (
             <Pressable
               accessibilityRole="button"
@@ -229,11 +236,16 @@ export default function AddTransactionScreen({ navigation, route }: any) {
                 layout.button,
                 {
                   backgroundColor: category === cat.value ? YELLOW : colors.muted,
-                  paddingHorizontal: 12,
+                  minWidth: stripWidth ? (stripWidth - 24) / 4 : undefined,
+                  paddingHorizontal: 4,
                 },
               ]}
             >
-              <Label style={category === cat.value && { color: BLUE, fontWeight: '600' }}>
+              <Label
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={category === cat.value && { color: BLUE, fontWeight: '600' }}
+              >
                 {cat.label}
               </Label>
             </Pressable>
@@ -261,6 +273,11 @@ export default function AddTransactionScreen({ navigation, route }: any) {
           ))}
         </View>
         <View style={{ gap: 12 }}>
+          <Button
+            label={loading ? 'Saving…' : 'Save entry'}
+            action={handleSubmit}
+            disabled={loading || !accounts.length}
+          />
           <Label kind="small">
             {CATEGORIES.find((c) => c.value === category)?.label} ·{' '}
             {type === 'INCOME' ? '+' : type === 'EXPENSE' ? '−' : ''}
@@ -281,11 +298,6 @@ export default function AddTransactionScreen({ navigation, route }: any) {
               <Label style={{ color: colors.primary }}>+ Add a note</Label>
             </Pressable>
           )}
-          <Button
-            label={loading ? 'Saving…' : 'Save entry'}
-            action={handleSubmit}
-            disabled={loading || !accounts.length}
-          />
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

@@ -5,14 +5,15 @@ import { bankAPI } from '../../services/api'
 import BankAccountCard from '../../components/BankAccountCard'
 import { useAuth } from '../../hooks/useauth'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Button } from '../../ui'
-import { Label, layout } from '../../components/Design'
+import { AccountEditor, Action, Label, layout, SectionTitle } from '../../components/Design'
 import { signed } from '../../data'
 
 import { useTheme } from '../../theme/ThemeContext'
 
 export default function AccountsScreen() {
   const { colors } = useTheme()
+  const { tools, revision } = useAuth()
+  const accountForm = React.useContext(AccountEditor)
   const [accounts, setAccounts] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -31,7 +32,7 @@ export default function AccountsScreen() {
   useFocusEffect(
     useCallback(() => {
       fetchAccounts()
-    }, []),
+    }, [revision]),
   )
 
   const handleDeleteAccount = (id: string, bankName: string) => {
@@ -64,11 +65,11 @@ export default function AccountsScreen() {
     .filter((a) => a.accountType !== 'CASH')
     .reduce((sum, acc) => sum + acc.balance, 0)
 
-  const { tools } = useAuth()
   const { bottom } = useSafeAreaInsets()
   if (loading && !accounts.length) return <ActivityIndicator color={colors.primary} />
   return (
     <FlatList
+      keyboardShouldPersistTaps="handled"
       data={accounts}
       keyExtractor={(item) => item.id}
       refreshing={loading}
@@ -78,11 +79,15 @@ export default function AccountsScreen() {
       renderItem={({ item }) => <BankAccountCard account={item} onDelete={handleDeleteAccount} />}
       ListFooterComponent={
         <View style={{ gap: 28, marginTop: 28 }}>
+          <View style={{ gap: 14 }}>
+            <SectionTitle>Add account</SectionTitle>
+            <View>{accountForm}</View>
+          </View>
           <View style={layout.row}>
             <Label>Total bank balance</Label>
             <Label kind="bold">{signed(totalBalance)}</Label>
           </View>
-          <Button label="Add or rename account" action={() => tools('Import history')} />
+          <Action onPress={() => tools('Import history')}>Import history &amp; account details ›</Action>
         </View>
       }
     />

@@ -1,6 +1,17 @@
+import { Action, Label, layout } from './components/Design'
+import { Flower } from './components/Art'
+import { Reveal, useReducedMotion } from './components/Motion'
 import { BLUE, YELLOW } from './theme/color'
-import { useState, useEffect } from 'react'
-import { View, Pressable, Platform, PermissionsAndroid, Switch } from 'react-native'
+import { useState, useEffect, useRef } from 'react'
+import {
+  View,
+  ScrollView,
+  TextInput,
+  Pressable,
+  Platform,
+  PermissionsAndroid,
+  Switch,
+} from 'react-native'
 import * as SecureStore from 'expo-secure-store'
 import { syncPreference, type RawSms } from './hooks/useDailySync'
 import { requireOptionalNativeModule } from 'expo'
@@ -521,20 +532,248 @@ export function Activity({
     [until, end] = useState(''),
     [direction, choose] = useState('Both'),
     [account, change] = useState('')
-  const [result, answer] = useState<{
+  type Reply = {
     answer: string
     rows: Entry[]
     groups: Record<string, number>
     filters: { from: string; to: string; category?: string; merchant?: string }
-  }>()
+  }
+  const [history, append] = useState<{ question: string; result: Reply }[]>([])
+  const [waiting, waitFor] = useState('')
+  const [voice, toggleVoice] = useState(false)
+  const [details, expandReply] = useState<number | null>(null)
+  const [showError, displayError] = useState(false)
+  const messages = useRef<ScrollView>(null)
+  const reduced = useReducedMotion()
   const player = useAudioPlayer()
   const { run, pending, error } = useTask()
-  const search = (question: string) =>
+  useEffect(() => {
+    if (ask) messages.current?.scrollToEnd({ animated: !reduced })
+  }, [history, waiting, ask, reduced])
+  const search = (question: string) => {
+    if (!question.trim() || pending) return
     run(async () => {
-      set(question)
-      answer(undefined)
-      answer(await request('finance/query', 'POST', { question }))
+      waitFor(question)
+      displayError(true)
+      set('')
+      expandReply(null)
+      try {
+        const result = await request<Reply>('finance/query', 'POST', { question })
+        append((previous) => [...previous, { question, result }])
+      } catch (e) {
+        set((draft) => draft || question)
+        throw e
+      } finally {
+        waitFor('')
+      }
     })
+  }
+  if (ask) {
+    const bot = (size: number) => (
+      <View
+        style={[
+          layout.center,
+          { width: size, height: size, borderRadius: size / 2, backgroundColor: BLUE },
+        ]}
+      >
+        <Flower size={(size * 2) / 3} color={YELLOW} />
+      </View>
+    )
+    const mine = (question: string) => (
+      <View
+        style={{
+          alignSelf: 'flex-end',
+          maxWidth: '85%',
+          paddingVertical: 12,
+          paddingHorizontal: 16,
+          borderRadius: 20,
+          borderBottomRightRadius: 6,
+          backgroundColor: colors.primary,
+        }}
+      >
+        <Label style={{ lineHeight: 22, color: colors.primaryForeground }}>{question}</Label>
+      </View>
+    )
+    return (
+      <>
+        <View style={[layout.row, { marginBottom: 20 }]}>
+          {bot(44)}
+          <View style={[layout.col, { flex: 1 }]}>
+            <Label kind="bold">Valam AI</Label>
+            <Label kind="small">Answers from your payments</Label>
+          </View>
+          {history.length > 0 && (
+            <Action
+              disabled={pending}
+              onPress={() => {
+                append([])
+                expandReply(null)
+                set('')
+                displayError(false)
+              }}
+            >
+              New chat
+            </Action>
+          )}
+        </View>
+        <ScrollView
+          ref={messages}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexGrow: 1, gap: 12, paddingVertical: 8 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {!history.length && !waiting && (
+            <View style={[layout.center, { flex: 1, gap: 16 }]}>
+              {bot(96)}
+              <Label kind="heading" style={{ textAlign: 'center' }}>
+                Hi {profile.name.trim().split(/\s+/)[0] || 'there'}, what would you like to know?
+              </Label>
+            </View>
+          )}
+          {history.map(({ question, result }, i) => (
+            <Reveal key={i} style={layout.section}>
+              {mine(question)}
+              <View
+                style={{
+                  alignSelf: 'flex-start',
+                  maxWidth: '85%',
+                  paddingVertical: 12,
+                  paddingHorizontal: 16,
+                  borderRadius: 20,
+                  borderBottomLeftRadius: 6,
+                  backgroundColor: colors.muted,
+                }}
+              >
+                <Label style={{ lineHeight: 22 }}>{result.answer}</Label>
+                <Action onPress={() => expandReply(i === details ? null : i)}>
+                  {i === details ? 'Hide details' : 'View details ›'}
+                </Action>
+                {profile.settings.voice && (
+                  <Link
+                    label="Read aloud"
+                    action={() =>
+                      run(async () => {
+                        displayError(true)
+                        const { audio } = await request<{ audio: string }>('voice/speak', 'POST', {
+                          text: result.answer,
+                        })
+                        player.replace({ uri: 'data:audio/wav;base64,' + audio })
+                        player.play()
+                      })
+                    }
+                  />
+                )}
+              </View>
+              {details === i && (
+                <View style={s.card}>
+                  <T style={s.sub}>
+                    {result.filters.from} – {result.filters.to} · {result.filters.category}{' '}
+                    {result.filters.merchant}
+                  </T>
+                  {Object.entries(result.groups).map(([k, v]) => (
+                    <View style={s.between} key={k}>
+                      <T>{k}</T>
+                      <T style={s.bold}>{money(v)}</T>
+                    </View>
+                  ))}
+                  <Rows rows={result.rows} open={open} />
+                </View>
+              )}
+            </Reveal>
+          ))}
+          {!!waiting && (
+            <>
+              {mine(waiting)}
+              <Label kind="small">Thinking…</Label>
+            </>
+          )}
+        </ScrollView>
+        <View style={{ gap: 10, paddingTop: 28 }}>
+          {showError && !!error && <Note value={error} />}
+          {voice &&
+            (profile.settings.voice ? (
+              <Voice
+                fill={(q) => {
+                  set(q)
+                  toggleVoice(false)
+                }}
+              />
+            ) : (
+              <T style={s.sub}>Enable voice in Profile to speak a question.</T>
+            ))}
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {[
+              'How much did I spend today?',
+              'Food this month',
+              'What bills are due?',
+              'Spending this month',
+              'Food spending last month',
+              'இந்த மாத செலவு',
+              'इस महीने का खर्च',
+            ].map((q) => (
+              <Pressable
+                key={q}
+                accessibilityRole="button"
+                accessibilityHint={profile.settings.ai ? 'Sarvam search' : 'Local search'}
+                disabled={pending}
+                onPress={() => search(q)}
+                style={[
+                  layout.center,
+                  {
+                    backgroundColor: colors.muted,
+                    borderRadius: 12,
+                    paddingHorizontal: 14,
+                    minHeight: 38,
+                  },
+                ]}
+              >
+                <Label kind="small" style={{ color: colors.foreground }}>
+                  {q}
+                </Label>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <View
+            style={[layout.row, { borderRadius: 28, padding: 6, gap: 6, backgroundColor: colors.muted }]}
+          >
+            <TextInput
+              accessibilityLabel="Message"
+              value={query}
+              onChangeText={set}
+              placeholder="Message Valam AI"
+              placeholderTextColor={colors.mutedForeground}
+              style={[layout.input, { flex: 1, minWidth: 0, color: colors.foreground, borderWidth: 0 }]}
+              onSubmitEditing={() => search(query)}
+              returnKeyType="send"
+            />
+            <Pressable
+              style={layout.button}
+              accessibilityLabel="Voice input"
+              accessibilityRole="button"
+              onPress={() => toggleVoice(!voice)}
+            >
+              <Mic size={18} color={colors.foreground} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send"
+              disabled={pending || !query.trim()}
+              style={[layout.button, { backgroundColor: colors.primary }]}
+              onPress={() => search(query)}
+            >
+              <Label style={{ fontSize: 20, lineHeight: 24, color: colors.primaryForeground }}>↑</Label>
+            </Pressable>
+          </View>
+        </View>
+      </>
+    )
+  }
   const filtered = data.rows.filter(
     (r) =>
       (filter === 'All' || filter === r.source || (filter === 'Verified' && r.verified)) &&
@@ -550,133 +789,42 @@ export function Activity({
   return (
     <>
       <Field
-        hideLabel={ask}
-        label={ask ? 'Ask about your money' : 'Search transactions'}
+        label="Search transactions"
         value={query}
-        onChangeText={(v) => {
-          set(v)
-          answer(undefined)
-        }}
-        placeholder={ask ? 'Food spending this month' : 'Merchant, category or reference'}
-        onSubmitEditing={() => ask && search(query)}
+        onChangeText={set}
+        placeholder="Merchant, category or reference"
       />
-      {!ask ? (
+      <Choices items={['All', 'Cash', 'SMS', 'Statement', 'Verified']} value={filter} set={select} />
+      <Link
+        label={expanded ? 'Hide filters' : 'Date, direction & account'}
+        action={() => expand(!expanded)}
+      />
+      {expanded && (
         <>
-          <Choices items={['All', 'Cash', 'SMS', 'Statement', 'Verified']} value={filter} set={select} />
+          <Choices items={['Both', 'Debit', 'Credit']} value={direction} set={choose} />
+          <Field label="From" placeholder="YYYY-MM-DD" value={from} onChangeText={start} />
+          <Field label="Through" placeholder="YYYY-MM-DD" value={until} onChangeText={end} />
+          <Field
+            label="Account suffix"
+            keyboardType="number-pad"
+            maxLength={4}
+            value={account}
+            onChangeText={change}
+          />
           <Link
-            label={expanded ? 'Hide filters' : 'Date, direction & account'}
-            action={() => expand(!expanded)}
+            label="Clear filters"
+            action={() => {
+              start('')
+              end('')
+              choose('Both')
+              change('')
+              select('All')
+            }}
           />
-          {expanded && (
-            <>
-              <Choices items={['Both', 'Debit', 'Credit']} value={direction} set={choose} />
-              <Field label="From" placeholder="YYYY-MM-DD" value={from} onChangeText={start} />
-              <Field label="Through" placeholder="YYYY-MM-DD" value={until} onChangeText={end} />
-              <Field
-                label="Account suffix"
-                keyboardType="number-pad"
-                maxLength={4}
-                value={account}
-                onChangeText={change}
-              />
-              <Link
-                label="Clear filters"
-                action={() => {
-                  start('')
-                  end('')
-                  choose('Both')
-                  change('')
-                  select('All')
-                }}
-              />
-            </>
-          )}
-          <T style={s.sub}>{filtered.length} records · tap to edit or link</T>
-          <Rows rows={filtered} open={open} />
-        </>
-      ) : (
-        <>
-          {!result && (
-            <View style={{ gap: 8, marginBottom: 28, marginTop: 13 }}>
-              {[
-                ['Spending this month', 'Food spending last month'],
-                ['இந்த மாத செலவு', 'इस महीने का खर्च'],
-              ].map((pair) => (
-                <View key={pair[0]} style={s.row}>
-                  {pair.map((q) => (
-                    <Pressable
-                      accessibilityRole="button"
-                      key={q}
-                      onPress={() => search(q)}
-                      accessibilityHint={profile.settings.ai ? 'Sarvam search' : 'Local search'}
-                      style={{
-                        backgroundColor: colors.muted,
-                        borderRadius: 12,
-                        flex: 1,
-                        minHeight: 44,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        padding: 6,
-                      }}
-                    >
-                      <T style={{ textAlign: 'center', fontSize: 13 }}>{q}</T>
-                    </Pressable>
-                  ))}
-                </View>
-              ))}
-            </View>
-          )}
-          <Button
-            label={pending ? 'Working…' : 'Search'}
-            disabled={pending || !query}
-            action={() => search(query)}
-          />
-          <View style={{ height: 10 }} />
-          {profile.settings.voice ? (
-            <Voice
-              fill={(q) => {
-                set(q)
-                answer(undefined)
-              }}
-            />
-          ) : (
-            <T style={s.sub}>Enable voice in Profile to speak a question.</T>
-          )}
-          <Note value={error} />
-          {result && (
-            <>
-              <View style={[s.card, { marginVertical: 16 }]}>
-                <T style={s.title}>{result.answer}</T>
-                <T style={s.sub}>
-                  {result.filters.from} – {result.filters.to} · {result.filters.category}{' '}
-                  {result.filters.merchant}
-                </T>
-                {Object.entries(result.groups).map(([k, v]) => (
-                  <View style={s.between} key={k}>
-                    <T>{k}</T>
-                    <T style={s.bold}>{money(v)}</T>
-                  </View>
-                ))}
-                {profile.settings.voice && (
-                  <Link
-                    label="Read aloud"
-                    action={() =>
-                      run(async () => {
-                        const { audio } = await request<{ audio: string }>('voice/speak', 'POST', {
-                          text: result.answer,
-                        })
-                        player.replace({ uri: 'data:audio/wav;base64,' + audio })
-                        player.play()
-                      })
-                    }
-                  />
-                )}
-              </View>
-              <Rows rows={result.rows} open={open} />
-            </>
-          )}
         </>
       )}
+      <T style={s.sub}>{filtered.length} records · tap to edit or link</T>
+      <Rows rows={filtered} open={open} />
     </>
   )
 }

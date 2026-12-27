@@ -4,10 +4,20 @@ import { useFocusEffect } from '@react-navigation/native'
 import Svg, { Circle, Path, Polyline, Text as Caption } from 'react-native-svg'
 import { useAuth } from '../../hooks/useauth'
 import { useTheme } from '../../theme/ThemeContext'
-import { YELLOW } from '../../theme/color'
+import { fonts, YELLOW } from '../../theme/color'
 import { analyticsAPI } from '../../services/api'
 import { money, signed } from '../../data'
-import { Action, Bar, Heading, Hero, Label, Page, Pills, layout } from '../../components/Design'
+import {
+  Action,
+  Bar,
+  SectionTitle,
+  Heading,
+  Hero,
+  Label,
+  Page,
+  Pills,
+  layout,
+} from '../../components/Design'
 const periods = ['daily', 'weekly', 'monthly'] as const
 type Period = (typeof periods)[number]
 const capitalize = (v: string) => v.charAt(0).toUpperCase() + v.slice(1).toLowerCase()
@@ -241,6 +251,7 @@ export default function InsightsScreen() {
                   <Caption
                     x={42}
                     y={y(top * f) + 4}
+                    fontFamily={fonts.body}
                     fontSize={11}
                     textAnchor="end"
                     fill={colors.mutedForeground}
@@ -272,6 +283,7 @@ export default function InsightsScreen() {
                     x={x(i)}
                     y={178}
                     textAnchor="middle"
+                    fontFamily={fonts.body}
                     fontSize={11}
                     fill={colors.mutedForeground}
                   >
@@ -279,7 +291,14 @@ export default function InsightsScreen() {
                   </Caption>
                 </React.Fragment>
               ))}
-              <Caption x={187} y={196} textAnchor="middle" fontSize={11} fill={colors.mutedForeground}>
+              <Caption
+                x={187}
+                y={196}
+                textAnchor="middle"
+                fontFamily={fonts.body}
+                fontSize={11}
+                fill={colors.mutedForeground}
+              >
                 {period === 'monthly' ? 'Month, ' + now.getFullYear() : 'Date, ' + month}
               </Caption>
             </Svg>
@@ -304,7 +323,7 @@ export default function InsightsScreen() {
         </View>
       )}
       <View style={layout.section}>
-        <Label kind="heading">Categories</Label>
+        <SectionTitle>Categories</SectionTitle>
         {catLoading ? (
           <ActivityIndicator color={colors.primary} />
         ) : categories.length ? (

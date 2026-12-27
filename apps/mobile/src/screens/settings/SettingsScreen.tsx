@@ -1,3 +1,4 @@
+import { Textile } from '../../components/Art'
 import React, { useState, useContext, useCallback } from 'react'
 import { View, ScrollView, Pressable, Alert, Platform, Switch } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
@@ -30,10 +31,12 @@ function Row({
   icon,
   label,
   value,
+  trailing,
   onPress,
 }: {
   icon?: IconName
   label: string
+  trailing?: string
   value?: string
   onPress: () => void
 }) {
@@ -42,12 +45,12 @@ function Row({
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
-      style={[layout.row, { minHeight: 58, gap: 14 }]}
+      style={[layout.row, { minHeight: 57, gap: 14 }]}
     >
       {icon && <Icon name={icon} color={colors.foreground} />}
       <Label style={{ flex: 1 }}>{label}</Label>
-      {!!value && <Label kind="small">{value}</Label>}
-      {icon && <Label kind="small">›</Label>}
+      {!!value && <Label kind={trailing ? 'body' : 'small'}>{value}</Label>}
+      {icon && <Label kind="small">{trailing ?? '›'}</Label>}
     </Pressable>
   )
 }
@@ -102,6 +105,7 @@ export default function SettingsScreen({ navigation }: any) {
     >
       <Group>
         <View style={[layout.row, { minHeight: 58, gap: 14 }]}>
+          <Textile kind="profile" />
           <View
             style={[layout.center, { backgroundColor: YELLOW, width: 44, height: 44, borderRadius: 22 }]}
           >
@@ -131,6 +135,7 @@ export default function SettingsScreen({ navigation }: any) {
         <Row
           icon="sync"
           label="Daily review"
+          trailing="◷"
           value={displayTime(user.dailyReviewTime)}
           onPress={() => tools('Daily review')}
         />
@@ -138,11 +143,16 @@ export default function SettingsScreen({ navigation }: any) {
       <Group>
         <Row
           icon="ask"
-          label="Answer language & privacy"
-          value={user.settings.language}
+          label="Answer language"
+          trailing="⌄"
+          value={
+            ({ 'en-IN': 'English', 'ta-IN': 'தமிழ்', 'hi-IN': 'हिन्दी' } as Record<string, string>)[
+              user.settings.language
+            ] ?? user.settings.language
+          }
           onPress={() => tools('Profile')}
         />
-        <View style={[layout.row, { minHeight: 58, gap: 14 }]}>
+        <View style={[layout.row, { minHeight: 57, gap: 14 }]}>
           <Icon name="insights" color={colors.foreground} />
           <Label style={{ flex: 1 }}>Dark mode</Label>
           <Switch
@@ -161,7 +171,11 @@ export default function SettingsScreen({ navigation }: any) {
           value={String(reviewCount)}
           onPress={() => navigation.navigate('Review')}
         />
-        <Row icon="ask" label="Ask Valam" onPress={() => tools('Ask')} />
+        <Row
+          icon="ask"
+          label="Ask Valam"
+          onPress={() => navigation.popTo('AppTabs', { screen: 'Ask' })}
+        />
         <Row icon="budget" label="Spending plan" onPress={() => tools('Plan')} />
         <Row icon="insights" label="Insights" onPress={() => tools('Insights')} />
       </Group>

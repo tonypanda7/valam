@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { View } from 'react-native'
+import { SplashArt } from './components/Art'
+import { Reveal } from './components/Motion'
+import { View, Pressable, Platform } from 'react-native'
 import { FileUp, ShieldCheck, Wallet, Clock } from 'lucide-react-native'
 import { Brand, Button, Field, Header, Item, Link, Note, T, useUI } from './ui'
 import { request } from './data'
@@ -124,6 +126,45 @@ export function Welcome({ signedIn }: { signedIn: () => Promise<void> }) {
         />
       </>
     )
+  if (page === 'welcome')
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Valam. Make room to grow. Tap to continue"
+        onPress={() => show('features')}
+        style={{
+          flex: 1,
+          marginHorizontal: -22,
+          marginTop: -24,
+          marginBottom: -28,
+          overflow: 'hidden',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: '#fff',
+        }}
+      >
+        <SplashArt />
+        <Reveal style={{ alignItems: 'center', gap: 12 }}>
+          <T
+            style={{
+              fontFamily:
+                Platform.OS === 'web'
+                  ? '"Roboto Condensed","Arial Narrow","HelveticaNeue-CondensedBold",sans-serif'
+                  : Platform.OS === 'android'
+                    ? 'sans-serif-condensed'
+                    : 'HelveticaNeue-CondensedBold',
+              fontSize: 84,
+              lineHeight: 84,
+              fontWeight: '600',
+              color: '#111',
+            }}
+          >
+            VALAM
+          </T>
+          <T style={{ fontSize: 19, color: '#111' }}>Make room to grow</T>
+        </Reveal>
+      </Pressable>
+    )
   return (
     <>
       <View style={s.between}>
@@ -131,11 +172,7 @@ export function Welcome({ signedIn }: { signedIn: () => Promise<void> }) {
         <Link label="Skip →" action={() => show('create')} />
       </View>
       <View style={{ flex: 1, justifyContent: 'center', paddingVertical: 22, gap: 14 }}>
-        {page === 'welcome' ? (
-          <>
-            <T style={[s.amount, { lineHeight: 49 }]}>Make money make sense.</T>
-          </>
-        ) : page === 'features' ? (
+        {page === 'features' ? (
           <>
             <T style={s.title}>One daily habit.</T>
             <Item
@@ -171,28 +208,24 @@ export function Welcome({ signedIn }: { signedIn: () => Promise<void> }) {
           </>
         )}
       </View>
-      {page !== 'welcome' && (
-        <View style={[s.row, { justifyContent: 'center', marginBottom: 22 }]}>
-          {['welcome', 'features', 'privacy'].map((p) => (
-            <View
-              key={p}
-              style={{
-                height: 7,
-                width: 7,
-                borderRadius: 4,
-                borderWidth: 1,
-                borderColor: colors.primary,
-                backgroundColor: page === p ? colors.primary : 'transparent',
-              }}
-            />
-          ))}
-        </View>
-      )}
+      <View style={[s.row, { justifyContent: 'center', marginBottom: 22 }]}>
+        {['welcome', 'features', 'privacy'].map((p) => (
+          <View
+            key={p}
+            style={{
+              height: 7,
+              width: 7,
+              borderRadius: 4,
+              borderWidth: 1,
+              borderColor: colors.primary,
+              backgroundColor: page === p ? colors.primary : 'transparent',
+            }}
+          />
+        ))}
+      </View>
       <Button
-        label={
-          page === 'welcome' ? 'Get started' : page === 'features' ? 'Continue' : 'Create an account'
-        }
-        action={() => show(page === 'welcome' ? 'features' : page === 'features' ? 'privacy' : 'create')}
+        label={page === 'features' ? 'Continue' : 'Create an account'}
+        action={() => show(page === 'features' ? 'privacy' : 'create')}
       />
       <Link label="I already have an account" action={() => show('login')} />
     </>

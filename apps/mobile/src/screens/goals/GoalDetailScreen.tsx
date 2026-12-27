@@ -251,7 +251,7 @@ export default function GoalDetailScreen({ route, navigation }: any) {
 const createStyles = (colors: any) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: 'transparent' },
-    content: { paddingHorizontal: 22, paddingBottom: 40, gap: 28 },
+    content: { paddingHorizontal: 20, paddingBottom: 24, gap: 16 },
     loader: {
       flex: 1,
       justifyContent: 'center',
@@ -271,7 +271,7 @@ const createStyles = (colors: any) =>
     description: {
       fontSize: 14,
       color: colors.mutedForeground,
-      marginBottom: 20,
+      marginBottom: 16,
       textAlign: 'center',
       lineHeight: 20,
       fontFamily: fonts.body,
@@ -313,7 +313,7 @@ const createStyles = (colors: any) =>
     insightItem: {
       width: '47%',
       backgroundColor: colors.card,
-      borderRadius: 12,
+      borderRadius: 10,
       padding: 12,
     },
     insightLabel: {
@@ -333,18 +333,18 @@ const createStyles = (colors: any) =>
     insightValueAmount: { fontSize: 15, fontWeight: '700' },
     input: {
       borderWidth: 1,
-      borderColor: colors.line,
-      borderRadius: 12,
-      minHeight: 48,
+      borderColor: colors.border,
+      borderRadius: 10,
+      minHeight: 42,
       paddingHorizontal: 14,
-      paddingVertical: 12,
+      paddingVertical: 10,
       fontSize: 15,
       fontFamily: fonts.body,
       marginBottom: 12,
       backgroundColor: colors.card,
       color: colors.foreground,
     },
-    btn: { backgroundColor: colors.primary, borderRadius: 12, padding: 14, alignItems: 'center' },
+    btn: { backgroundColor: colors.primary, borderRadius: 10, padding: 14, alignItems: 'center' },
     btnText: {
       color: colors.primaryForeground,
       fontSize: 15,
@@ -355,7 +355,7 @@ const createStyles = (colors: any) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      paddingVertical: 12,
+      paddingVertical: 10,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
     },
@@ -378,9 +378,9 @@ const createStyles = (colors: any) =>
       padding: 16,
       alignItems: 'center',
       backgroundColor: colors.muted,
-      borderRadius: 12,
+      borderRadius: 10,
       borderWidth: 1,
-      borderColor: colors.line,
+      borderColor: colors.border,
     },
     deleteBtnText: { color: '#ef4444', fontSize: 15, fontWeight: '700', fontFamily: fonts.bodyBold },
   })

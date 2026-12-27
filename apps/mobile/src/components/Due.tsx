@@ -27,7 +27,7 @@ export function Due({ name, amount, date, frequency, pay, remove, busy }: DuePro
   return (
     <View style={[layout.row, { gap: 14 }]}>
       <View
-        style={[layout.center, { backgroundColor: YELLOW, borderRadius: 16, width: 50, height: 54 }]}
+        style={[layout.center, { backgroundColor: YELLOW, borderRadius: 14, width: 52, height: 54 }]}
       >
         <Label kind="bold" style={{ color: BLUE }}>
           {date.getDate()}

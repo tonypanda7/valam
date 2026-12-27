@@ -43,7 +43,7 @@ function styles(colors: typeof lightColors) {
       ...layout.input,
       backgroundColor: colors.card,
       color: colors.foreground,
-      borderColor: colors.line,
+      borderColor: colors.border,
     },
     item: {
       flexDirection: 'row',

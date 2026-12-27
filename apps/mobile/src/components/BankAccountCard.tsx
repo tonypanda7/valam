@@ -1,6 +1,7 @@
 import React from 'react'
-import { View } from 'react-native'
-import { Action, Label, layout } from './Design'
+import { Trash2 } from 'lucide-react-native'
+import { Pressable, View } from 'react-native'
+import { Label, layout } from './Design'
 import { signed } from '../data'
 import { useTheme } from '../theme/ThemeContext'
 
@@ -20,14 +21,6 @@ interface Props {
 
 export default function BankAccountCard({ account, onDelete }: Props) {
   const { colors } = useTheme()
-  // Mask account number to show last 4 digits
-  const maskedNumber =
-    account.accountType === 'CASH'
-      ? 'Wallet'
-      : account.accountNumber.length > 4
-        ? `•••• •••• •••• ${account.accountNumber.slice(-4)}`
-        : `•••• ${account.accountNumber}`
-
   return (
     <View
       style={[
@@ -36,15 +29,28 @@ export default function BankAccountCard({ account, onDelete }: Props) {
       ]}
     >
       <View style={[layout.col, { flex: 1 }]}>
-        <Label>
-          {account.bankName} · {maskedNumber}
+        <Label
+          accessibilityLabel={[
+            account.bankName,
+            account.accountType,
+            account.accountNumber.slice(-4),
+          ].join(' ')}
+        >
+          {account.bankName}
+          {account.accountType === 'CASH' ? '' : ' ••' + account.accountNumber.slice(-4)}
         </Label>
-        <Label kind="small">{account.accountType}</Label>
       </View>
-      <View style={{ alignItems: 'flex-end' }}>
+      <View style={layout.row}>
         <Label kind="bold">{account.balance === null ? '—' : signed(account.balance)}</Label>
         {onDelete && account.accountType !== 'CASH' && (
-          <Action onPress={() => onDelete(account.id, account.bankName)}>Delete</Action>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={'Delete ' + account.bankName}
+            onPress={() => onDelete(account.id, account.bankName)}
+            style={layout.button}
+          >
+            <Trash2 color={colors.mutedForeground} size={16} />
+          </Pressable>
         )}
       </View>
     </View>

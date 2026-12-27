@@ -1,12 +1,12 @@
 import React, { useState, useCallback } from 'react'
-import { View, FlatList, Pressable, ActivityIndicator } from 'react-native'
+import { FlatList, ActivityIndicator } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect } from '@react-navigation/native'
 import { goalAPI } from '../../services/api'
 import { money } from '../../data'
 import { useTheme } from '../../theme/ThemeContext'
-import { Button } from '../../ui'
-import { Label, layout, Bar } from '../../components/Design'
+import { Arch, Banner } from '../../components/Planning'
+import { Label } from '../../components/Design'
 export default function GoalsScreen({ navigation }: any) {
   const { colors } = useTheme()
   const { bottom } = useSafeAreaInsets()
@@ -46,7 +46,6 @@ export default function GoalsScreen({ navigation }: any) {
     }
   }
 
-  if (loading && !goals.length) return <ActivityIndicator color={colors.primary} />
   return (
     <FlatList
       data={goals}
@@ -54,42 +53,41 @@ export default function GoalsScreen({ navigation }: any) {
       refreshing={loading}
       onRefresh={fetchGoals}
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={{ gap: 28, paddingHorizontal: 22, paddingBottom: 120 + bottom }}
-      ListEmptyComponent={<Label kind="small">No savings goals yet.</Label>}
-      renderItem={({ item }) => {
-        const progress = item.insights?.progressPct ?? 0
-        return (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => navigation.navigate('GoalDetail', { id: item.id })}
-            style={[layout.card, { backgroundColor: colors.muted }]}
-          >
-            <View style={layout.row}>
-              <Label kind="heading" style={{ flex: 1 }}>
-                {item.emoji ? item.emoji + ' ' : ''}
-                {item.name}
-              </Label>
-              <Label kind="bold">{progress}%</Label>
-            </View>
-            <Bar fraction={progress / 100} />
-            <View style={layout.row}>
-              <Label>{money(item.savedAmount)} saved</Label>
-              <Label kind="bold">of {money(item.targetAmount)}</Label>
-            </View>
-            <Label kind="small">
-              {getStatusLabel(item.insights?.status)}
-              {item.due ? ' · ' + item.due : ''}
-              {item.insights?.monthlyRequired
-                ? ' · ' + money(item.insights.monthlyRequired) + '/mo'
-                : ''}
-            </Label>
-            <Label kind="bold" style={{ color: colors.primary }}>
-              Add savings &amp; details ›
-            </Label>
-          </Pressable>
+      numColumns={2}
+      ListHeaderComponent={
+        <Banner
+          kind="goals"
+          onBack={() => navigation.goBack()}
+          onAdd={() => navigation.navigate('AddGoal')}
+        />
+      }
+      contentContainerStyle={{ paddingBottom: 120 + bottom }}
+      ListHeaderComponentStyle={{ marginBottom: 28 }}
+      columnWrapperStyle={{ paddingHorizontal: 15, marginBottom: 14 }}
+      ListEmptyComponent={
+        loading ? (
+          <ActivityIndicator color={colors.primary} />
+        ) : (
+          <Label style={{ marginHorizontal: 22 }} kind="small">
+            No savings goals yet.
+          </Label>
         )
-      }}
-      ListFooterComponent={<Button label="New goal" action={() => navigation.navigate('AddGoal')} />}
+      }
+      renderItem={({ item }) => (
+        <Arch
+          name={(item.emoji ? item.emoji + ' ' : '') + item.name}
+          fraction={(item.insights?.progressPct ?? 0) / 100}
+          note={money(item.savedAmount) + ' of ' + money(item.targetAmount)}
+          detail={[
+            getStatusLabel(item.insights?.status),
+            item.due,
+            item.insights?.monthlyRequired ? money(item.insights.monthlyRequired) + '/mo' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          onPress={() => navigation.navigate('GoalDetail', { id: item.id })}
+        />
+      )}
     />
   )
 }
