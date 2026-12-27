@@ -210,7 +210,7 @@ type Preview = Entry & { match?: string; candidates: Entry[]; reference: string 
 type SyncState = { running: boolean; success: number; skipped: number; failed: number; reviews?: Preview[] }
 const paymentDate = (r: Entry) => new Date(Date.parse(r.recordedAt) + 19800000).toISOString().slice(0, 10)
 const paymentLabel = (r: Entry) => [r.merchant, paymentDate(r), `•• ${r.account}`, r.reference].filter(Boolean).join(' · ')
-function SmsSync({ profile }: { profile: Profile }) {
+export function SmsSync({ profile }: { profile: Profile }) {
   const { s } = useUI()
   const [daily, setDaily] = useState(false)
   useEffect(() => {
@@ -346,19 +346,11 @@ function SmsSync({ profile }: { profile: Profile }) {
     </>
   )
 }
-export function Statement({
-  done,
-  profile,
-  initial = 'PDF',
-}: Done & { profile: Profile; initial?: string }) {
+export function Statement({ done, profile }: Done & { profile: Profile }) {
   const { s } = useUI()
-  const [account, change] = useState(''),
-    [kind, mode] = useState(initial),
+  const [kind, mode] = useState('PDF'),
     [locked, setLocked] = useState(''),
     [password, unlock] = useState('')
-  const client = useQueryClient()
-  const [preview, set] = useState<{ rows: Preview[]; account: string; bank?: string; data?: string; kind: string; preview?: string; engine?: string }>(),
-    [choices, pick] = useState<Record<string, string>>({})
   const { run, pending, error } = useTask()
   async function load() {
     let data = locked
@@ -372,145 +364,54 @@ export function Statement({
       if ((file.size || 0) > 5000000) throw Error('Choose a file under 5 MB.')
       data = kind === 'CSV' ? await readCsv(file.uri) : await readBinary(file.uri)
     }
-    const result = await request<{ rows: Preview[]; account: string; bank?: string; preview?: string; engine?: string }>('imports', 'POST', {
-      account: kind === 'CSV' ? account : undefined,
+    const result = await request<{ added: number; existing: number }>('imports', 'POST', {
+      automatic: true,
       data,
       kind,
       local: !profile.settings.documents,
       password,
     }).catch((e) => {
-      if (kind === 'PDF' && e.message.includes('PDF password')) setLocked(data)
+      if (kind === 'PDF' && e.message.includes('PDF password')) {
+        setLocked(data)
+        unlock('')
+      }
       throw e
     })
-    setLocked('')
-    unlock('')
-    pick({})
-    set({
-      ...result,
-      data: result.preview ? undefined : data,
-      kind,
-    })
-  }
-  if (preview) {
-    const matches = preview.rows.filter((r) => r.match).length
-    const review = preview.rows.filter((r) => r.candidates.length > 0)
-    return (
-      <>
-        <T style={s.title}>Review {preview.rows.length} entries</T>
-        {!!preview.engine && <T style={s.sub}>{preview.engine}</T>}
-        <T style={s.sub}>
-          {preview.bank} •• {preview.account} · {matches} matched · {review.length} to review ·{' '}
-          {preview.rows.length - matches - review.length} new
-        </T>
-        {review.map((r) => (
-          <View key={r.reference} style={[s.card, { marginTop: 12 }]}>
-            <T style={s.bold}>
-              {r.merchant} · {signed(r.paise)} · {paymentDate(r)} · {r.reference}
-            </T>
-            <T>Same payment as an SMS?</T>
-            {r.candidates.map((c) => (
-              <Link
-                key={c.id}
-                label={`${choices[r.reference] === c.id ? '✓ ' : ''}${paymentLabel(c)}`}
-                action={() => pick({ ...Object.fromEntries(Object.entries(choices).filter(([, id]) => id !== c.id)), [r.reference]: c.id })}
-              />
-            ))}
-            <Link
-              label={(choices[r.reference] === 'new' ? '✓ ' : '') + 'Keep separate'}
-              action={() => pick({ ...choices, [r.reference]: 'new' })}
-            />
-          </View>
-        ))}
-        <Rows rows={preview.rows} />
-        <Note value={error} />
-        <Button
-          label="Confirm import"
-          disabled={pending || review.some((r) => !choices[r.reference])}
-          action={() =>
-            run(async () => {
-              const saved = await request<{ added: number; existing: number }>('imports', 'POST', {
-                account: preview.account,
-                data: preview.data,
-                preview: preview.preview,
-                local: !profile.settings.documents,
-                kind: preview.kind,
-                password: preview.preview ? undefined : password,
-                confirm: true,
-                choices,
-              })
-              done(`${saved.added} added · ${saved.existing} matched`)
-            })
-          }
-        />
-        <Link label="Discard preview" action={() => set(undefined)} />
-      </>
-    )
+    done(`${result.added} added · ${result.existing} matched`)
   }
   return (
     <>
+      <T style={s.bold}>Statement format</T>
       <Choices
-        items={['PDF', 'CSV', 'SMS']}
+        items={['PDF', 'CSV']}
         value={kind}
         set={(v) => {
+          if (pending || kind === v) return
           mode(v)
           setLocked('')
           unlock('')
         }}
       />
-      {kind === 'SMS' ? (
-        <SmsSync profile={profile} />
-      ) : (
+      <T style={[s.sub, { marginBottom: 16 }]}>
+        {locked
+          ? 'Enter the password to import this PDF.'
+          : 'Choose a statement. Valam reads the bank and account details and imports the transactions automatically.'}
+      </T>
+      {!!locked && (
         <>
-          <T style={[s.sub, { marginBottom: 16 }]}>
-            {kind === 'PDF'
-              ? profile.settings.documents
-                ? 'Valam reads the PDF locally first. Sarvam checks unclear names and reads scans or unsupported layouts.'
-                : 'Local text extraction is active. Enable Sarvam to read scanned statements and label transactions.'
-              : 'Oldest first: Date, Description, Reference, Debit, Credit, Balance. Use YYYY-MM-DD. ' +
-                (profile.settings.documents ? 'Sarvam checks unclear names.' : '')}
-          </T>
-          {(kind === 'PDF' || kind === 'CSV') && (
-            <View style={[s.between, { marginBottom: 16 }]}>
-              <T style={s.bold}>Sarvam fallback</T>
-              <Switch disabled={pending} value={profile.settings.documents} onValueChange={documents => run(async () => {
-                const updated = await request<Profile>('account', 'PATCH', { settings: { ...profile.settings, documents } })
-                client.setQueryData(['profile'], updated)
-              })} />
-            </View>
-          )}
-          {kind === 'CSV' && <Field
-            label="Last four account digits"
-            maxLength={4}
-            keyboardType="number-pad"
-            value={account}
-            onChangeText={change}
-          />}
-          {!!locked && (
-            <>
-              <Field label="PDF password" secureTextEntry value={password} onChangeText={unlock} />
-              <Link
-                label="Choose another PDF"
-                action={() => {
-                  setLocked('')
-                  unlock('')
-                }}
-              />
-            </>
-          )}
-          <Note value={error} />
-          <Button
-            label={
-              pending
-                ? kind === 'PDF' && profile.settings.documents ? 'Extracting and checking…' : 'Reading…'
-                : locked
-                  ? 'Unlock statement'
-                  : `Choose ${kind}`
-            }
-            disabled={pending || (kind === 'CSV' && !/^\d{4}$/.test(account))}
-            action={() => run(load)}
-          />
+          <Field label="PDF password" secureTextEntry value={password} onChangeText={unlock} />
+          {!pending && <Link label="Choose another PDF" action={() => {
+            setLocked('')
+            unlock('')
+          }} />}
         </>
       )}
+      <Note value={error.includes('PDF password') && (!locked || !error.includes('Incorrect')) ? '' : error} />
+      <Button
+        label={pending ? 'Importing…' : locked ? 'Unlock and import' : `Import ${kind}`}
+        disabled={pending || (!!locked && !password)}
+        action={() => run(load)}
+      />
     </>
   )
 }

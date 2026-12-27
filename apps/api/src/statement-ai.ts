@@ -11,7 +11,7 @@ export async function readStatement(data: string, password?: string, identity?: 
     if (
       password ||
       (err instanceof Error &&
-        /password|reconcile|running balance|could not open|100 pages|multiple accounts/i.test(
+        /password|reconcile|running balance|could not open|100 pages|multiple (accounts|banks)/i.test(
           err.message,
         ))
     )

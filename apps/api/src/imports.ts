@@ -7,7 +7,7 @@ import { parse } from 'csv-parse/sync'
 import { z } from 'zod'
 import { current, db } from './accounts'
 import { entries, batches, evidence, rules, banks, members } from './schema'
-import { pdf, type StatementIdentity } from './statement-pdf'
+import { pdf, statementIdentity, type StatementIdentity } from './statement-pdf'
 import { comparePayment } from './reconcile'
 import { resolveBank } from './bank-accounts'
 import { payeeNames } from './payee'
@@ -60,10 +60,54 @@ const request = z
     preview: z.string().max(2000000).optional(),
     local: z.boolean().optional(),
     confirm: z.boolean().default(false),
+    automatic: z.boolean().default(false),
     choices: z.record(z.string(), z.union([z.uuid(), z.literal('new')])).default({}),
   })
   .refine((v) => v.data || v.preview)
-  .refine((v) => v.kind === 'PDF' || !!v.account)
+function csvStatement(data: string, identity: StatementIdentity) {
+  let lines: string[][]
+  try {
+    lines = parse(data, { trim: true, bom: true, skip_empty_lines: true, relax_column_count: true })
+  } catch {
+    fail('Malformed CSV.')
+  }
+  const key = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '')
+  const start = lines.findIndex(
+    (line) =>
+      line.some((c) => /^(date|transactiondate|txndate)$/.test(key(c))) &&
+      line.some((c) => /^(description|narration|particulars)$/.test(key(c))),
+  )
+  if (start < 0) fail('Check CSV headers.')
+  const columns = lines[start].map(key)
+  const rows = lines.slice(start + 1)
+  if (rows.some((row) => row.length !== columns.length)) fail('Malformed CSV row.')
+  // Only statement metadata and explicit account columns can identify the
+  // owner. Descriptions often contain a different bank or beneficiary.
+  const heading = lines.slice(0, start).map((line) => line.join(' '))
+  for (const [i, col] of columns.entries()) {
+    const label = /^(account|acct|ac|acc)(no|number|num)?$/.test(col)
+      ? 'Account'
+      : /^(bank|bankname)$/.test(col)
+        ? 'Bank'
+        : /^(ifsc|ifsccode)$/.test(col)
+          ? 'IFSC'
+          : ''
+    if (label)
+      for (const value of new Set(rows.map((row) => row[i]).filter(Boolean)))
+        heading.push(`${label}: ${value}`)
+  }
+  Object.assign(identity, statementIdentity(heading.join('\n')))
+  const indices = [
+    /^(date|transactiondate|txndate)$/,
+    /^(description|narration|particulars)$/,
+    /^(reference|referenceno|ref|refno|utr|transactionid)$/,
+    /^(debit|withdrawal|withdrawals)$/,
+    /^(credit|deposit|deposits)$/,
+    /^(balance|runningbalance|closingbalance)$/,
+  ].map((pattern) => columns.findIndex((col) => pattern.test(col)))
+  if (indices.slice(0, 5).includes(-1)) fail('Check CSV headers.')
+  return rows.map((row) => indices.filter((i) => i >= 0).map((i) => row[i]))
+}
 function cents(value: string) {
   const clean = value.replace(/,/g, '')
   if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(clean)) fail('Invalid statement amount.')
@@ -76,19 +120,7 @@ export async function normalize(
   { kind, account, data, password }: z.infer<typeof request>,
   extracted?: string[][],
 ) {
-  let rows: string[][]
-  if (kind === 'PDF') rows = extracted ?? (await pdf(data, password))
-  else {
-    try {
-      rows = parse(data, { trim: true, bom: true, skip_empty_lines: true })
-    } catch {
-      fail('Malformed CSV.')
-    }
-    if (
-      !/^date,description,reference,debit,credit(,balance)?$/i.test(rows.shift()?.join(',') || '')
-    )
-      fail('Check CSV headers.')
-  }
+  const rows = extracted ?? (kind === 'PDF' ? await pdf(data, password) : csvStatement(data, {}))
   if (!rows.length || rows.length > 500) fail('Import 1–500 records at a time.')
   let previous: number | undefined,
     last = ''
@@ -244,7 +276,8 @@ export class Imports {
   async upload(@Headers('authorization') auth: string, @Body() body: unknown) {
     const { id: memberId, settings } = await current(auth),
       input = request.parse(body)
-    const { kind, confirm, choices } = input
+    const { kind, choices, automatic } = input
+    const confirm = input.confirm || automatic
     const identity: StatementIdentity = {}
     let records: Records
     let engine: string | undefined
@@ -276,7 +309,7 @@ export class Imports {
       }
     } else if (kind === 'PDF') {
       const allowAI = settings.documents && !input.local
-      if (confirm && allowAI) fail('Review the Sarvam preview before confirming.')
+      if (confirm && allowAI && !automatic) fail('Review the Sarvam preview before confirming.')
       const { readStatement } = await import('./statement-ai.js')
       const result = allowAI
         ? await readStatement(input.data, input.password, identity)
@@ -289,7 +322,16 @@ export class Imports {
       records = await normalize(input, result.rows)
       engine = 'Local PDF extraction'
       scanned = result.usedAI
-    } else records = await normalize(input)
+    } else {
+      const rows = csvStatement(input.data, identity)
+      if (identity.account && input.account && input.account !== identity.account)
+        fail('The CSV account differs from the selected account.')
+      input.account = identity.account ?? input.account
+      if (!input.account) fail('No account number found in the statement.')
+      records = await normalize(input, rows)
+    }
+    if (automatic && (!identity.account || !identity.bank))
+      fail('Could not identify the bank and account. Use a statement that includes both.')
     const account = input.account
     if (!input.preview) {
       const [bank] = await db
@@ -348,15 +390,15 @@ export class Imports {
       }
       const used = new Set<string>()
       const alerts = old.filter((e) => e.source === 'SMS' && !sameKind.has(e.id))
-      const automatic = new Map<string, string>()
+      const exactMatches = new Map<string, string>()
       const counts = new Map<string, number>()
       for (const row of records) {
         if (byKey.has(row.sourceKey)) continue
         const strong = alerts.filter((e) => comparePayment(row, e) === 'exact')
-        if (strong.length === 1) automatic.set(row.reference, strong[0].id)
+        if (strong.length === 1) exactMatches.set(row.reference, strong[0].id)
         for (const e of strong) counts.set(e.id, (counts.get(e.id) ?? 0) + 1)
       }
-      const reserved = new Set([...automatic.values()].filter((id) => counts.get(id) === 1))
+      const reserved = new Set([...exactMatches.values()].filter((id) => counts.get(id) === 1))
       const rows = records.map((row) => {
         row.category =
           noteCategory(row.note) ??
@@ -375,17 +417,20 @@ export class Imports {
             Math.abs(+exact.recordedAt - +row.recordedAt) > (exact.smsId ? 8 : 1) * 86400000)
         )
           fail('Reference conflict: ' + row.reference)
-        const auto = automatic.get(row.reference)
+        const auto = exactMatches.get(row.reference)
         const confirmed = exact ?? (auto && reserved.has(auto) ? byId.get(auto) : undefined)
-        const candidates = confirmed
-          ? []
-          : alerts
-              .filter((e) => !reserved.has(e.id) && comparePayment(row, e))
-              .sort(
-                (a, b) =>
-                  Math.abs(+a.recordedAt - +row.recordedAt) -
-                  Math.abs(+b.recordedAt - +row.recordedAt),
-              )
+        // Direct imports link proven matches only. A similar amount alone
+        // must never silently merge two distinct payments.
+        const candidates =
+          confirmed || automatic
+            ? []
+            : alerts
+                .filter((e) => !reserved.has(e.id) && comparePayment(row, e))
+                .sort(
+                  (a, b) =>
+                    Math.abs(+a.recordedAt - +row.recordedAt) -
+                    Math.abs(+b.recordedAt - +row.recordedAt),
+                )
         const choice = choices[row.reference]
         const match = confirmed ?? candidates.find((e) => e.id === choice)
         if (confirm && choice && choice !== 'new' && !match) fail('Matches changed. Preview again.')

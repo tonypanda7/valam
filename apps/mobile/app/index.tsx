@@ -22,7 +22,7 @@ import { readToken, saveToken, remind, billAlerts } from '../src/device'
 import { Brand, Button, Header, Item, Link, T, useUI } from '../src/ui'
 import { ReviewClock } from '../src/ReviewClock'
 import { Welcome } from '../src/Welcome'
-import { Activity, Cash, Statement } from '../src/Tools'
+import { Activity, Cash, SmsSync, Statement } from '../src/Tools'
 import { Plan, Preferences, Coverage, Detail, Insights } from '../src/Screens'
 import type { Entry } from '../src/data'
 
@@ -173,7 +173,7 @@ export default function Index() {
             <Item
               icon={FileUp}
               title="Import a statement"
-              hint="Review CSV, PDF or SMS alerts"
+              hint="Choose a PDF or CSV file"
               action={() => go('Import')}
             />
             <Item
@@ -217,11 +217,14 @@ export default function Index() {
     if (active === 'Import' || active === 'SMS' || active === 'Add cash')
       return (
         <>
-          <Header name={active === 'SMS' ? 'Sync SMS' : active} back={back} />
-          {active !== 'Add cash' ? (
-            <Statement initial={active === 'SMS' ? 'SMS' : 'PDF'} profile={profile} done={saved} />
-          ) : (
-            <Cash profile={profile} done={saved} />
+          <Header name={active === 'SMS' ? 'Sync SMS' : active === 'Import' ? 'Import statement' : active} back={back} />
+          {active === 'SMS' && <SmsSync profile={profile} />}
+          {active === 'Add cash' && <Cash profile={profile} done={saved} />}
+          {active === 'Import' && (
+            <Statement profile={profile} done={(message) => {
+              openFromPanel('Dashboard')
+              saved(message)
+            }} />
           )}
         </>
       )

@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common'
 import { createHash } from 'node:crypto'
 import { dirname, sep } from 'node:path'
 import { z } from 'zod'
-import { bankNames, bankFromIfsc } from './sms/banks'
+import { bankNames, bankFromIfsc, bankNameFor } from './sms/banks'
 
 type Cell = { x: number; end: number; text: string }
 type Column =
@@ -366,13 +366,21 @@ export function statementIdentity(heading: string): StatementIdentity {
     const digits = hit[1].replace(/[\s-]/g, '')
     if (/^[X*•]*\d{4,20}$/i.test(digits)) suffixes.add(digits.slice(-4))
   }
-  if (suffixes.size > 1) error('Multiple accounts found. Choose a single-account PDF.')
-  const ifsc = heading.match(/\b([A-Z]{4})0[A-Z0-9]{6}\b/i)?.[1].toUpperCase()
+  if (suffixes.size > 1) error('Multiple accounts found. Choose a single-account statement.')
+  const issuers = new Set<string>()
   const names = [...bankNames].sort((a, b) => b.length - a.length)
-  const bank =
-    (ifsc && bankFromIfsc(ifsc)) ??
-    names.find((name) => heading.toLowerCase().includes(name.toLowerCase()))
-  return { account: [...suffixes][0], bank }
+  for (const line of heading.split('\n')) {
+    const bank =
+      bankNameFor(line.replace(/^bank(?: name)?\s*[:=-]?\s+/i, '')) ??
+      names.find((name) => line.toLowerCase().includes(name.toLowerCase()))
+    if (bank) issuers.add(bank)
+    for (const hit of line.matchAll(/\b([A-Z]{4})0[A-Z0-9]{6}\b/gi)) {
+      const issuer = bankFromIfsc(hit[1])
+      if (issuer) issuers.add(issuer)
+    }
+  }
+  if (issuers.size > 1) error('Multiple banks found. Choose a single-bank statement.')
+  return { account: [...suffixes][0], bank: [...issuers][0] }
 }
 
 export async function pdf(data: string, password?: string, identity?: StatementIdentity) {

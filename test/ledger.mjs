@@ -336,6 +336,11 @@ try {
   const saved = (await call('ledger', undefined, tokens[1])).rows
   assert.equal(saved.filter((row) => row.paise === -1000000).length, 1)
   assert.equal(saved.some((row) => row.paise === -10000000), false)
+  const direct = { kind: 'CSV', automatic: true, data: readFileSync(new URL('../examples/bank.csv', import.meta.url), 'utf8') }
+  await assert.rejects(call('imports', { ...direct, data: direct.data.slice(direct.data.indexOf('Date,')) }), /400/)
+  assert.deepEqual(await call('imports', direct), { added: 3, existing: 0 })
+  assert.deepEqual(await call('imports', direct), { added: 0, existing: 3 })
+  assert((await call('ledger')).accounts.some(a => a.suffix === '0917' && a.name === 'Axis Bank'))
   // Same account, direction and bank reference, but unrelated merchant strings
   // and a four-day posting lag. Test both ingestion orders and manual review.
   const shifted = n => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10)

@@ -178,7 +178,7 @@ export function Welcome({ signedIn }: { signedIn: () => Promise<void> }) {
             <Item
               icon={FileUp}
               title="Import a statement"
-              hint="Review PDF, CSV or bank alerts before saving."
+              hint="Choose a PDF or CSV file."
               value="01"
             />
             <Item

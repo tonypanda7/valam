@@ -14,7 +14,7 @@ Development runs a dedicated PostgreSQL instance on port 55440 with data under `
 ## Demo
 
 1. Home → Sync SMS. On the browser paste `examples/alerts.txt` and sync. The phone reads its inbox instead. For reconciliation demos use the same dates in both example files. Bank dates and times are interpreted in IST.
-2. Import `examples/reconciliation.csv` with suffix `4821`. Confirm the possible match for Campus Cafe. One payment matches, one is recovered. Importing again adds zero. Open **Import history & coverage** for balance checks, account names and source deletion.
+2. Import `examples/reconciliation.csv`. Importing again adds zero. Open **Import history & coverage** for balance checks, account names and source deletion.
 3. Open **Campus Cafe** → **Edit details & link payments**, select **Friend**, confirm reimbursement. ₹2,400 paid − ₹1,800 returned = ₹600 personal spending. Linking attributes the offset to the original expense date. An incoming payment can only offset one expense; own transfers must match in full.
 4. Ask “all time spending” or “எல்லா செலவுகள்”. The fixtures are dated December 2026. Local English, Tamil and Hindi search supports common spending/income phrases, known merchants, categories and simple periods. Check the applied filters and supporting rows.
 5. **Budget** tracks bills and goal contributions. **Settings → Spending plan** includes monthly limits and forecasts. Marking a bill paid or contributing to a goal does not create a transaction. Forecast uses an editable opening balance, trailing 30-day net spending excluding Bills, outstanding bills, and a hypothetical purchase. The ±20% range is a scenario, not a confidence interval.
@@ -31,13 +31,13 @@ npm run install:usb
 
 This builds a debug-key-signed test APK with a bundled JS app for arm64 phones. Set `VALAM_ABI=arm64-v8a,x86_64` to include an emulator. The app uses `adb reverse` to reach the computer’s API on port 3200. USB debugging must be authorized. After reconnecting, restore the tunnel with `adb reverse tcp:3200 tcp:3200`. Set `ANDROID_SERIAL` if multiple devices are attached.
 
-To check inbox sync, open Import → SMS → **Sync bank SMS**. Grant SMS permission on the phone. Repeat the sync and verify zero new entries.
+To check inbox sync, open Home → **Sync SMS**. Grant SMS permission on the phone. Repeat the sync and verify zero new entries.
 
 ## Import contracts
 
 Use distinct last-four account identifiers. CSV files need chronological entries with unique references. See `examples/bank.csv` for headers. Text PDFs support date, narration, debit/credit or signed amount, and optional reference and balance columns. Up to 500 rows per import. Running balances validate transitions after the first row. The password prompt appears only for encrypted documents.
 
-Choose a PDF and enter its password if prompted. Valam reads the account suffix from the heading and identifies the issuing bank by IFSC or supported name. Review the detected account before confirming. Only CSV requires typing the last four digits.
+Choose PDF or CSV in **Import statement**. Valam reads the account suffix and issuing bank (IFSC or supported name) from the heading or designated CSV columns. Files missing either detail cannot be automatically imported. Select the file and enter its password if prompted. Successful imports return directly to Home with counts of added and matched transactions.
 
 Multi-line passbook rows can end with a labelled reference below the date and amounts. Valam checks opening and closing balances where supplied in this layout. It separates UPI remarks from names, skips payment-app boilerplate and uses clear notes such as `gym` (Health) or `dress` (Shopping) before merchant history or AI classification. Credits retain their positive amount regardless of purpose. A timestamp in the narration is used only when its date agrees with the statement date.
 
@@ -47,7 +47,7 @@ The browser and iOS accept pasted alerts with the sender ID in brackets, one per
 
 `apps/api/src/sms/banks.ts` is the common list for sender IDs and manual bank selection. Unknown senders are skipped before extraction. A shorter mask such as X862 resolves to XX3862 only within the same bank; existing transactions follow the longer mask. Conflicting four-digit endings stay separate.
 
-Across SMS and statements, a unique bank reference, known matching account, signed amount and posting dates within seven Indian calendar days allow automatic linking. Otherwise, same-amount candidates within three days go to review in the statement preview or **Sync SMS**. Unknown account suffixes require review. Unresolved incoming alerts stay outside totals. Names and exact timestamps are not matching keys.
+Across SMS and statements, a unique bank reference, known matching account, signed amount and posting dates within seven Indian calendar days allow automatic linking. Direct statement imports keep uncertain matches separate. When SMS arrives later, same-amount candidates within three days can go to review in **Sync SMS**. Unresolved incoming alerts stay outside totals. Names and exact timestamps are not matching keys.
 
 ## Optional integrations
 
@@ -55,7 +55,7 @@ Copy `apps/api/.env.example` to `apps/api/.env`, fill server-only values and res
 
 Set `SARVAM_API_KEY` and enable individual services in **Profile**: Sarvam 105B for question filters, Saaras v4 and Bulbul v4 Flash for speech. Voice input populates a draft for review. Email recovery requires `SMTP_URL` and `MAIL_FROM`. No live bank connection.
 
-In **Import → PDF**, Valam parses the text layer first. Enable **Sarvam fallback** to send unsupported layouts and scans to Document AI. Passwords stay on the Valam server and failed reconciliation cannot be bypassed by the model. CSV files and successfully parsed PDFs stay local; when document sharing is enabled, unclear name fragments can still go to Sarvam. Confirm the encrypted preview within an hour.
+In **Import → PDF**, Valam parses the text layer first. Enable **Sarvam fallback** in Profile to send unsupported layouts and scans to Document AI. Passwords stay on the Valam server and failed reconciliation cannot be bypassed by the model. CSV files and successfully parsed PDFs stay local; when document sharing is enabled, unclear name fragments can still go to Sarvam.
 
 Valam extracts the payee separately from the financial fields. Clear names stay as printed. Only uncertain name fragments, stripped of payment details, are sent to Sarvam 105B for name cleanup. Valam displays the returned label, including abbreviations and location-like names. If no label is available it displays the bank name. The original description is preserved separately from the display label and the label does not participate in duplicate detection.
 
