@@ -168,11 +168,7 @@ export const IsTransactionResult = (
 }
 
 const is_response_valid = (parsed: any): ParesedTransaction | null => {
-  if (!parsed || typeof parsed !== 'object') throw Error('Missing transaction result')
   if (IsTransactionResult(parsed)) return null
-  if (!parsed.description?.trim?.() && ['EXPENSE', 'INCOME'].includes(parsed.type)) {
-    parsed = { ...parsed, description: parsed.type === 'INCOME' ? 'Credit' : 'Debit' }
-  }
 
   if (
     typeof parsed.amount !== 'number' ||
@@ -180,10 +176,11 @@ const is_response_valid = (parsed: any): ParesedTransaction | null => {
     typeof parsed.description !== 'string' ||
     !parsed.description.trim()
   ) {
-    throw Error('Incomplete transaction result')
+    console.warn('Sarvam returned incomplete data:')
+    return null
   }
   if (parsed.amount < 100 || parsed.amount > 5000000000) {
-    console.warn('Invalid amount from Sarvam')
+    console.warn('Suspicious amount from Sarvam:')
     return null
   }
 
@@ -199,6 +196,30 @@ const is_response_valid = (parsed: any): ParesedTransaction | null => {
     dateTime: asNonEmptyString(parsed.dateTime),
     balance: typeof parsed.balance === 'number' ? parsed.balance : null,
   }
+}
+
+// Check the model's paise against the source before hashing or saving. A mismatch
+// triggers the existing single-SMS retry, never an inferred replacement amount.
+function checkedResult(parsed: unknown, body: string) {
+  if (!parsed || typeof parsed !== 'object') throw Error('Missing transaction result')
+  const result = is_response_valid(parsed)
+  if (!result) {
+    if ('isTransaction' in parsed && parsed.isTransaction === false) return null
+    throw Error('Invalid transaction result')
+  }
+  const amounts = [
+    ...body.matchAll(/(?:\bINR|\bRs\.?|₹)\s*(\d+(?:,\d{2,3})*)(?:\.(\d{1,2}))?(?!\d|[.,]\d)/gi),
+  ]
+  if (
+    !Number.isSafeInteger(result.amount) ||
+    (amounts.length &&
+      !amounts.some(
+        ([, whole, fraction = '']) =>
+          Number(whole.replaceAll(',', '') + fraction.padEnd(2, '0')) === result.amount,
+      ))
+  )
+    throw Error('Amount does not match SMS')
+  return result
 }
 
 async function callSarvam(prompt: string) {
@@ -229,7 +250,7 @@ export const single_prompt_call = async (
   const prompt = SinglePrompt(sender, sanitized)
   try {
     const parsed = await callSarvam(prompt)
-    const validated_response = is_response_valid(parsed)
+    const validated_response = checkedResult(parsed, body)
     if (validated_response === null) {
       return null
     }
@@ -242,7 +263,9 @@ export const single_prompt_call = async (
 
 type Parsed = Map<string, ParesedTransaction | null>
 function configurationError(e: unknown) {
-  return e instanceof Error && /Sarvam returned (401|402|403|404)|Set SARVAM_API_KEY/.test(e.message)
+  return (
+    e instanceof Error && /Sarvam returned (401|402|403|404)|Set SARVAM_API_KEY/.test(e.message)
+  )
 }
 export const chunk_prompt_call = async (sms: SmsInput[]): Promise<Parsed> => {
   const prompt = chunkPrompt(sms)
@@ -255,7 +278,7 @@ export const chunk_prompt_call = async (sms: SmsInput[]): Promise<Parsed> => {
       const matches = items.filter((item: { id?: unknown }) => String(item?.id) === s.id)
       if (matches.length !== 1) continue
       try {
-        results.set(s.id, is_response_valid(matches[0]))
+        results.set(s.id, checkedResult(matches[0], s.body))
       } catch {
         /* Retry just this alert below. */
       }
@@ -283,11 +306,10 @@ export const concurrentSarvamCall = async (
 ): Promise<Map<string, ParesedTransaction | null>> => {
   const results = new Map<string, ParesedTransaction | null>()
 
-  const chunk_size = Math.max(1, parseInt(process.env.LLM_CHUNK_SIZE!, 10) || 2)
-  const concurrency = Math.max(
-    1,
-    parseInt(process.env.LLM_CONCURRENCY || process.env.CONCURRENCY || '1', 10) || 1,
-  )
+  const chunk_size = parseInt(process.env.LLM_CHUNK_SIZE!, 10) || 5
+  const concurrency =
+    parseInt(process.env.LLM_CONCURRENCY || process.env.CONCURRENCY || '2', 10) || 2
+  if (chunk_size < 1 || concurrency < 1) throw Error('Invalid SMS worker settings')
   const chunk: SmsInput[][] = []
   for (let i = 0; i < sms.length; i += chunk_size) {
     chunk.push(sms.slice(i, i + chunk_size))

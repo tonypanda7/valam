@@ -214,7 +214,9 @@ try {
     const ids = [...prompt.matchAll(/\(id: (\d+), sender:/g)].map((m) => m[1])
     if (ids.includes('1') || prompt.includes('SMS: INR 1 debited'))
       return { choices: [{ finish_reason: 'length', message: { content: null } }] }
-    const result = ids.length ? { results: ids.map(transaction) } : transaction('2')
+    const result = ids.length
+      ? { results: ids.map(transaction) }
+      : transaction(prompt.match(/SMS: INR (\d+) debited/)?.[1] ?? '2')
     return { choices: [{ message: { content: JSON.stringify(result) } }] }
   }
   const second = (await call('account', undefined, tokens[1])).id
@@ -226,6 +228,23 @@ try {
   })
   const retry = await syncSmsForUser(second, alerts)
   assert.deepEqual([retry.success, retry.failed, retry.skipped], [1, 0, 133])
+  const largeDebit = { ...alerts[0], smsId: '135', smsBody: 'INR 10000.00 debited via UPI' }
+  let singleAmount = 10000000
+  finance.sarvam = async (_path, req) => {
+    const batch = req.messages[0].content.includes('SMS messages:')
+    const item = { ...transaction('135'), amount: batch ? 10000000 : singleAmount }
+    const content = JSON.stringify(batch ? { results: [item] } : item)
+    return { choices: [{ message: { content } }] }
+  }
+  const rejected = await syncSmsForUser(second, [largeDebit])
+  assert.deepEqual([rejected.success, rejected.failed], [0, 1])
+  assert.equal((await call('ledger', undefined, tokens[1])).rows.length, 134)
+  singleAmount = 1000000
+  const corrected = await syncSmsForUser(second, [largeDebit])
+  assert.equal(corrected.success, 1)
+  const saved = (await call('ledger', undefined, tokens[1])).rows
+  assert.equal(saved.filter((row) => row.paise === -1000000).length, 1)
+  assert.equal(saved.some((row) => row.paise === -10000000), false)
   console.log('PASS reconciliation, isolation, linked spending, multilingual totals, plans and forecast')
 } finally {
   for (const token of tokens) await call('account', undefined, token, 'DELETE')
