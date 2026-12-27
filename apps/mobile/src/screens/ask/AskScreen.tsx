@@ -31,7 +31,7 @@ export default function AskScreen() {
   const { colors } = useTheme()
   // The tab dock floats above this screen, so the composer stays clear of it.
   const { bottom } = useSafeAreaInsets()
-  const dockSpace = 14 + bottom + 70
+  const dockSpace = 14 + bottom + 104
   const [chat, setChat] = useState<Chat | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
