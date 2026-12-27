@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common'
 import { createHash } from 'node:crypto'
 import { dirname, sep } from 'node:path'
 import { z } from 'zod'
+import { bankNames, bankFromIfsc } from './sms/banks'
 
 type Cell = { x: number; end: number; text: string }
 type Column =
@@ -141,6 +142,34 @@ export function finish(records: RecordLine[]) {
       'The extracted amounts do not match the PDF running balances. Check the statement or try CSV.',
     )
   return rows
+}
+
+// Some PDFs draw most column labels as outlines. Use the actual narration
+// cell between the two date columns and the financial columns instead.
+export function wrappedDescription(lines: Cell[][], index: number, cell: Cell) {
+  const previous = lines[index - 1]?.map((c) => c.text).join(' ') ?? ''
+  const prefix = previous.match(/^(?:(?:DEP|WDL)\s+TFR\s+)?((?:UPI|IMPS|NEFT|RTGS)[/*].*)$/i)?.[1]
+  let text =
+    prefix && !/^(UPI|IMPS|NEFT|RTGS)[/*]/i.test(cell.text) ? `${prefix} ${cell.text}` : cell.text
+  for (let i = index + 1; i < lines.length; i++) {
+    const [next] = lines[i]
+    if (
+      lines[i].length !== 1 ||
+      Math.abs(next.x - cell.x) > 3 ||
+      /^(?:\d+\s+AT\b|(?:DEP|WDL)\s+TFR\b|page\b|closing balance)/i.test(next.text)
+    )
+      break
+    // A line break can split a word, an initial, or a reference. Preserve
+    // separate words and initials; don't expand bank-truncated names.
+    const join =
+      /[/*-]$/.test(text) ||
+      /^[/*]/.test(next.text) ||
+      (/[a-z]$/.test(text) && /^[a-z]+\/[A-Z]{4}\//.test(next.text) && !/^and\//.test(next.text)) ||
+      (/\b[A-Z]{7}$/.test(text) && /^[A-Z]\/[A-Z]{4}\//.test(next.text)) ||
+      (/\d$/.test(text) && /^\d/.test(next.text))
+    text += (join ? '' : ' ') + next.text
+  }
+  return text
 }
 
 // Some tables center the date and figures vertically in a multi-line row.
@@ -325,7 +354,28 @@ function branchTable() {
   }
   return { read, verify }
 }
-export async function pdf(data: string, password?: string) {
+export type StatementIdentity = { account?: string; bank?: string }
+
+// Only inspect the statement heading. Beneficiary accounts and IFSCs in the
+// transaction table never identify the statement owner.
+export function statementIdentity(heading: string): StatementIdentity {
+  const suffixes = new Set<string>()
+  for (const hit of heading.matchAll(
+    /\b(?:account|acct|a\s*\/\s*c|acc)\b[\s.:#-]*(?:(?:no|number|num)\b[\s.:#-]*)?([X*•\d-]{4,28}(?:[ \t]+\d{4})?)\b/gi,
+  )) {
+    const digits = hit[1].replace(/[\s-]/g, '')
+    if (/^[X*•]*\d{4,20}$/i.test(digits)) suffixes.add(digits.slice(-4))
+  }
+  if (suffixes.size > 1) error('Multiple accounts found. Choose a single-account PDF.')
+  const ifsc = heading.match(/\b([A-Z]{4})0[A-Z0-9]{6}\b/i)?.[1].toUpperCase()
+  const names = [...bankNames].sort((a, b) => b.length - a.length)
+  const bank =
+    (ifsc && bankFromIfsc(ifsc)) ??
+    names.find((name) => heading.toLowerCase().includes(name.toLowerCase()))
+  return { account: [...suffixes][0], bank }
+}
+
+export async function pdf(data: string, password?: string, identity?: StatementIdentity) {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
   const task = getDocument({
     data: new Uint8Array(Buffer.from(data, 'base64')),
@@ -340,6 +390,7 @@ export async function pdf(data: string, password?: string) {
     const records: RecordLine[] = []
     const branch = branchTable()
     const blocks = referenceBlocks()
+    let summary: string[] | undefined
     let layout: Layout | undefined,
       hasText = false,
       active: RecordLine | undefined
@@ -361,12 +412,28 @@ export async function pdf(data: string, password?: string) {
       const ordered = [...lines]
         .sort(([a], [b]) => b - a)
         .map(([, cells]) => cells.sort((a, b) => a.x - b.x))
+      if (identity && p === 1) {
+        const start = ordered.findIndex((cells) => header(cells) || datePattern.test(cells[0].text))
+        const heading = ordered
+          .slice(0, start < 0 ? 30 : start)
+          .map((line) => line.map((c) => c.text).join(' '))
+          .join('\n')
+        Object.assign(identity, statementIdentity(heading))
+      }
       if (blocks.page(ordered)) {
         page.cleanup()
         continue
       }
-      for (const cells of ordered) {
+      for (const [index, cells] of ordered.entries()) {
         const text = cells.map((c) => c.text).join(' ')
+        if (
+          /^Brought Forward.*Dr Count.*Cr Count.*Total Debits.*Total Credits.*Closing Balance/i.test(
+            text,
+          )
+        ) {
+          summary = ordered[index + 1]?.map((c) => c.text)
+          break
+        }
         const columns = header(cells)
         if (branch.read(cells, columns)) continue
         if (columns) {
@@ -415,7 +482,11 @@ export async function pdf(data: string, password?: string) {
         }
         const m = text.match(/^(\S+) (.+) (\S+) ([\d,.-]+) ([\d,.-]+) ([\d,.-]+)$/)
         if (!m) error(`Unrecognized table layout on PDF page ${p}. Try the bank CSV or Vision.`)
-        const [, date, merchant, reference, debit, credit, balance] = m!
+        const [, date, raw, reference, debit, credit, balance] = m!
+        const merchant =
+          cells.length === 7 && datePattern.test(cells[1].text)
+            ? wrappedDescription(ordered, index, cells[2])
+            : raw
         records.push({ date, merchant, reference, debit, credit, balance })
       }
       page.cleanup()
@@ -425,7 +496,23 @@ export async function pdf(data: string, password?: string) {
     const extracted = branch.verify() ?? records
     if (!hasText || !extracted.length)
       error('No bank transaction table found. Try the bank CSV or use Vision for a scan.')
-    return finish(extracted)
+    const rows = finish(extracted)
+    if (summary) {
+      const cents = (s: string) => Math.round(Number(money(s)) * 100)
+      const [opening, drCount, crCount, debit, credit, closing] = summary
+      const sum = (i: number) => rows.reduce((total, r) => total + cents(r[i]), 0)
+      if (
+        summary.length !== 6 ||
+        rows.filter((r) => Number(r[3])).length !== Number(drCount) ||
+        rows.filter((r) => Number(r[4])).length !== Number(crCount) ||
+        sum(3) !== cents(debit) ||
+        sum(4) !== cents(credit) ||
+        cents(opening) + sum(4) - sum(3) !== cents(closing) ||
+        cents(rows.at(-1)![5]) !== cents(closing)
+      )
+        error('Statement counts, totals or closing balance do not reconcile.')
+    }
+    return rows
   } catch (e) {
     if (e instanceof BadRequestException) throw e
     if (e instanceof Error && e.name === 'PasswordException')

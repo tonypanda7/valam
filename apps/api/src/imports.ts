@@ -7,7 +7,7 @@ import { parse } from 'csv-parse/sync'
 import { z } from 'zod'
 import { current, db } from './accounts'
 import { entries, batches, evidence, rules, banks, members } from './schema'
-import { pdf } from './statement-pdf'
+import { pdf, type StatementIdentity } from './statement-pdf'
 import { comparePayment } from './reconcile'
 import { resolveBank } from './bank-accounts'
 import { payeeNames } from './payee'
@@ -51,7 +51,10 @@ function unseal<T = Records>(data: string): T {
 const request = z
   .object({
     kind: z.enum(['CSV', 'PDF']),
-    account: z.string().regex(/^\d{4}$/),
+    account: z
+      .string()
+      .regex(/^\d{4}$/)
+      .default(''),
     data: z.string().min(1).max(7000000).default(''),
     password: z.string().max(100).optional(),
     preview: z.string().max(2000000).optional(),
@@ -60,6 +63,7 @@ const request = z
     choices: z.record(z.string(), z.union([z.uuid(), z.literal('new')])).default({}),
   })
   .refine((v) => v.data || v.preview)
+  .refine((v) => v.kind === 'PDF' || !!v.account)
 function cents(value: string) {
   const clean = value.replace(/,/g, '')
   if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(clean)) fail('Invalid statement amount.')
@@ -113,20 +117,20 @@ export async function normalize(
     const merchant = z.string().trim().min(1).max(2000).parse(name)
     const { note, time, party } = statementDetails(merchant, when)
     const category =
-      paise > 0
+      noteCategory(note) ??
+      (paise > 0
         ? 'Income'
-        : (noteCategory(note) ??
-          (/swiggy|zomato|cafe|restaurant|food/i.test(party)
-            ? 'Food'
-            : /bus|uber|ola\b|metro|rail/i.test(party)
-              ? 'Transport'
-              : /pharma|hospital/i.test(party)
-                ? 'Health'
-                : /amazon|flipkart/i.test(party)
-                  ? 'Shopping'
-                  : /electricity|broadband/i.test(party)
-                    ? 'Bills'
-                    : 'Other'))
+        : /swiggy|zomato|cafe|restaurant|food/i.test(party)
+          ? 'Food'
+          : /bus|uber|ola\b|metro|rail/i.test(party)
+            ? 'Transport'
+            : /pharma|hospital/i.test(party)
+              ? 'Health'
+              : /amazon|flipkart/i.test(party)
+                ? 'Shopping'
+                : /electricity|broadband/i.test(party)
+                  ? 'Bills'
+                  : 'Other')
     return {
       sourceKey,
       account,
@@ -240,7 +244,8 @@ export class Imports {
   async upload(@Headers('authorization') auth: string, @Body() body: unknown) {
     const { id: memberId, settings } = await current(auth),
       input = request.parse(body)
-    const { account, kind, confirm, choices } = input
+    const { kind, confirm, choices } = input
+    const identity: StatementIdentity = {}
     let records: Records
     let engine: string | undefined
     let scanned = false
@@ -252,28 +257,40 @@ export class Imports {
           kind: string
           memberId: string
           account: string
+          bank?: string
           expires: number
           records: Records
         }>(input.preview)
         if (
           saved.memberId !== memberId ||
-          saved.account !== account ||
+          (input.account && saved.account !== input.account) ||
           saved.kind !== kind ||
           saved.expires < Date.now()
         )
           fail('Expired preview.')
+        input.account = saved.account
+        identity.bank = saved.bank
         records = saved.records.map((r) => ({ ...r, recordedAt: new Date(r.recordedAt) }))
       } catch {
         fail('Invalid or expired preview. Choose the PDF again.')
       }
-    } else if (kind === 'PDF' && settings.documents && !input.local) {
-      if (confirm) fail('Review the Sarvam preview before confirming.')
+    } else if (kind === 'PDF') {
+      const allowAI = settings.documents && !input.local
+      if (confirm && allowAI) fail('Review the Sarvam preview before confirming.')
       const { readStatement } = await import('./statement-ai.js')
-      const result = await readStatement(input.data, input.password)
+      const result = allowAI
+        ? await readStatement(input.data, input.password, identity)
+        : { rows: await pdf(input.data, input.password, identity), usedAI: false }
+      if (identity.account && input.account && input.account !== identity.account)
+        fail('The PDF account differs from the selected account.')
+      input.account = identity.account ?? input.account
+      if (!input.account)
+        fail('No account number found. Choose a statement with the account heading.')
       records = await normalize(input, result.rows)
       engine = 'Local PDF extraction'
       scanned = result.usedAI
     } else records = await normalize(input)
+    const account = input.account
     if (!input.preview) {
       const [bank] = await db
         .select()
@@ -285,20 +302,30 @@ export class Imports {
         allowAI,
       )
       records.forEach((row, i) => {
-        row.payee = names[i] ?? bank?.name ?? `Bank ••${account}`
+        row.payee = names[i] ?? identity.bank ?? bank?.name ?? `Bank ••${account}`
       })
       if (scanned) {
         const { labelStatement } = await import('./statement-ai.js')
-        const labelled = await labelStatement(records.filter((_, i) => names[i]))
+        const labelled = await labelStatement(
+          records.filter((r, i) => names[i] && r.category === 'Other'),
+        )
         engine = `Sarvam Document AI fallback · Sarvam 105B categorized ${labelled}/${records.length}`
       }
-      if (!confirm && allowAI)
+      if (!confirm && (allowAI || kind === 'PDF'))
         preview = seal(
-          JSON.stringify({ memberId, account, kind, expires: Date.now() + 3600000, records }),
+          JSON.stringify({
+            memberId,
+            account,
+            bank: identity.bank,
+            kind,
+            expires: Date.now() + 3600000,
+            records,
+          }),
         )
     }
     return db.transaction(async (tx) => {
       await lock(tx, memberId)
+      if (confirm && identity.bank) await resolveBank(tx, memberId, identity.bank, account)
       const old = await tx
         .select()
         .from(entries)
@@ -332,13 +359,15 @@ export class Imports {
       const reserved = new Set([...automatic.values()].filter((id) => counts.get(id) === 1))
       const rows = records.map((row) => {
         row.category =
+          noteCategory(row.note) ??
           categories.find(
             (c) =>
               c.merchant === row.merchant.toLowerCase() ||
               c.merchant.toLowerCase() ===
                 counterparty(row.narration ?? row.merchant).toLowerCase() ||
               c.merchant.toLowerCase() === counterparty(row.merchant).toLowerCase(),
-          )?.category ?? row.category
+          )?.category ??
+          row.category
         const exact = byKey.get(row.sourceKey)
         if (
           exact &&
@@ -368,6 +397,8 @@ export class Imports {
       })
       if (!confirm)
         return {
+          account,
+          bank: identity.bank,
           rows: rows.map((r) => ({
             ...r,
             merchant: r.payee ?? r.merchant,
@@ -413,11 +444,7 @@ export class Imports {
           if (prior.source === 'SMS' && !sameKind.has(entryId)) {
             if (!prior.note && row.note) {
               patch.note = row.note
-              if (
-                row.paise < 0 &&
-                noteCategory(row.note) &&
-                prior.classification?.categorySource !== 'MANUAL'
-              ) {
+              if (noteCategory(row.note) && prior.classification?.categorySource !== 'MANUAL') {
                 patch.category = row.category
                 patch.classification = { categorySource: 'STATEMENT', needsReview: false }
               }

@@ -13,9 +13,13 @@ const { syncSmsForUser, isSMS } = require('../apps/api/dist/sms/smsSyncService.j
 const finance = require('../apps/api/dist/finance.js')
 const { extractSms, postingTime } = require('../apps/api/dist/sms/extract.js')
 const { payeeNames } = require('../apps/api/dist/payee.js')
-const { referenceBlocks } = require('../apps/api/dist/statement-pdf.js')
+const { referenceBlocks, statementIdentity, wrappedDescription } = require('../apps/api/dist/statement-pdf.js')
 const { normalize } = require('../apps/api/dist/imports.js')
 const cell = (x, text) => ({ x, end: x + 40, text })
+assert.deepEqual(statementIdentity('Statement for A/c XXXXXXXX0123\nIFSC: SBIN0000001'),
+  { account: '0123', bank: 'State Bank of India' })
+assert.equal(statementIdentity('Account Number : 123456789012').account, '9012')
+assert.throws(() => statementIdentity('A/C XX1234\nAccount no. X4567'), /Multiple accounts/)
 function passbook(balance) {
   const blocks = referenceBlocks()
   blocks.page([
@@ -35,6 +39,23 @@ const [workout] = await normalize({ kind: 'PDF', account: '1234' }, passbook('80
 assert.deepEqual([workout.payee, workout.note, workout.category, workout.recordedAt.toISOString()],
   ['DEMO', 'gym', 'Health', '2026-12-20T23:45:00.000Z'])
 const { statementDetails } = require('../apps/api/dist/statement-details.js')
+const { noteCategory } = require('../apps/api/dist/statement-details.js')
+for (const [first, rest, expected] of [['A', 'KUMAR', 'A KUMAR'], ['Blue', 'Cafe', 'Blue Cafe'], ['Chan', 'dra', 'Chandra']]) {
+  const start = cell(130, `UPI/CR/100000000001/${first}`)
+  const raw = wrappedDescription([[start], [cell(130, `${rest}/UTIB/handle/gym`)], [cell(130, '123456 AT 001')]], 0, start)
+  const detail = statementDetails(raw, '2026-12-21')
+  assert.equal(detail.party, expected)
+  assert.equal(detail.note, 'gym')
+  assert.equal(noteCategory(detail.note), 'Health')
+}
+assert.equal(noteCategory('GIM'), 'Health')
+const purposes = await normalize({ kind: 'PDF', account: '1234' }, [
+  ['2026-12-21', 'UPI/CR/100000000001/DEMO CAFE/UTIB/handle/gym 123456789012 AT 001', 'A', '', '50', '100'],
+  ['2026-12-21', 'UPI/DR/100000000002/DEMO CAFE/UTIB/handle/UPI', 'B', '50', '', '50'],
+])
+assert.deepEqual(purposes.map(r => [r.note, r.category, r.paise]), [
+  ['gym', 'Health', 5000], [undefined, 'Food', -5000],
+])
 for (const ignored of ['Paid v', 'Paid via', 'UPI', 'Pay fo', '123456']) {
   assert.equal(statementDetails(`UPI/P2M/100000000001/DEMO/${ignored}/TEST BANK`, '2026-12-21').note, undefined)
 }

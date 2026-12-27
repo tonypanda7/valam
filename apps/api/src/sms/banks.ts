@@ -1,6 +1,6 @@
 // Shared by Android, the import form and the API. Exact sender aliases only:
 // a transactional DLT suffix by itself does not identify a bank.
-const directory: Record<string, string[]> = {
+const directory = {
   'Axis Bank': ['AXISBK', 'AXIS'],
   'Canara Bank': ['CANBNK', 'CANARA'],
   'Indian Bank': ['INDBNK'],
@@ -38,6 +38,46 @@ const directory: Record<string, string[]> = {
 }
 
 export const bankNames = Object.keys(directory).sort()
+// IFSC prefixes are separate from the approved SMS sender aliases.
+export function bankFromIfsc(code: string) {
+  return ifscBanks[code.toUpperCase().slice(0, 4)]
+}
+const ifscBanks: Record<string, keyof typeof directory> = {
+  UTIB: 'Axis Bank',
+  CNRB: 'Canara Bank',
+  IDIB: 'Indian Bank',
+  HDFC: 'HDFC Bank',
+  ICIC: 'ICICI Bank',
+  SBIN: 'State Bank of India',
+  KKBK: 'Kotak Mahindra Bank',
+  BARB: 'Bank of Baroda',
+  BKID: 'Bank of India',
+  MAHB: 'Bank of Maharashtra',
+  CBIN: 'Central Bank of India',
+  IDFB: 'IDFC FIRST Bank',
+  IOBA: 'Indian Overseas Bank',
+  PUNB: 'Punjab National Bank',
+  PSIB: 'Punjab & Sind Bank',
+  UCBA: 'UCO Bank',
+  UBIN: 'Union Bank of India',
+  IBKL: 'IDBI Bank',
+  INDB: 'IndusInd Bank',
+  FDRL: 'Federal Bank',
+  SIBL: 'South Indian Bank',
+  KARB: 'Karnataka Bank',
+  KVBL: 'Karur Vysya Bank',
+  CIUB: 'City Union Bank',
+  TMBL: 'Tamilnad Mercantile Bank',
+  YESB: 'YES Bank',
+  RATN: 'RBL Bank',
+  BDBL: 'Bandhan Bank',
+  AUBL: 'AU Small Finance Bank',
+  ESFB: 'Equitas Small Finance Bank',
+  UJVN: 'Ujjivan Small Finance Bank',
+  PYTM: 'Paytm Payments Bank',
+  AIRP: 'Airtel Payments Bank',
+  IPOS: 'India Post Payments Bank',
+}
 const aliases = new Map<string, string>()
 for (const [name, codes] of Object.entries(directory)) {
   aliases.set(name.toUpperCase(), name)

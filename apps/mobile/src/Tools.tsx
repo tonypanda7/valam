@@ -357,7 +357,7 @@ export function Statement({
     [locked, setLocked] = useState(''),
     [password, unlock] = useState('')
   const client = useQueryClient()
-  const [preview, set] = useState<{ rows: Preview[]; data?: string; kind: string; preview?: string; engine?: string }>(),
+  const [preview, set] = useState<{ rows: Preview[]; account: string; bank?: string; data?: string; kind: string; preview?: string; engine?: string }>(),
     [choices, pick] = useState<Record<string, string>>({})
   const { run, pending, error } = useTask()
   async function load() {
@@ -372,8 +372,8 @@ export function Statement({
       if ((file.size || 0) > 5000000) throw Error('Choose a file under 5 MB.')
       data = kind === 'CSV' ? await readCsv(file.uri) : await readBinary(file.uri)
     }
-    const result = await request<{ rows: Preview[]; preview?: string; engine?: string }>('imports', 'POST', {
-      account,
+    const result = await request<{ rows: Preview[]; account: string; bank?: string; preview?: string; engine?: string }>('imports', 'POST', {
+      account: kind === 'CSV' ? account : undefined,
       data,
       kind,
       local: !profile.settings.documents,
@@ -383,6 +383,7 @@ export function Statement({
       throw e
     })
     setLocked('')
+    unlock('')
     pick({})
     set({
       ...result,
@@ -398,7 +399,7 @@ export function Statement({
         <T style={s.title}>Review {preview.rows.length} entries</T>
         {!!preview.engine && <T style={s.sub}>{preview.engine}</T>}
         <T style={s.sub}>
-          •• {account} · {matches} matched · {review.length} to review ·{' '}
+          {preview.bank} •• {preview.account} · {matches} matched · {review.length} to review ·{' '}
           {preview.rows.length - matches - review.length} new
         </T>
         {review.map((r) => (
@@ -428,7 +429,7 @@ export function Statement({
           action={() =>
             run(async () => {
               const saved = await request<{ added: number; existing: number }>('imports', 'POST', {
-                account,
+                account: preview.account,
                 data: preview.data,
                 preview: preview.preview,
                 local: !profile.settings.documents,
@@ -477,13 +478,13 @@ export function Statement({
               })} />
             </View>
           )}
-          <Field
+          {kind === 'CSV' && <Field
             label="Last four account digits"
             maxLength={4}
             keyboardType="number-pad"
             value={account}
             onChangeText={change}
-          />
+          />}
           {!!locked && (
             <>
               <Field label="PDF password" secureTextEntry value={password} onChangeText={unlock} />
@@ -505,7 +506,7 @@ export function Statement({
                   ? 'Unlock statement'
                   : `Choose ${kind}`
             }
-            disabled={pending || !/^\d{4}$/.test(account)}
+            disabled={pending || (kind === 'CSV' && !/^\d{4}$/.test(account))}
             action={() => run(load)}
           />
         </>

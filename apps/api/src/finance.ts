@@ -5,7 +5,8 @@ import { current, db } from './accounts'
 import { ledger } from './ledger'
 import { day, fail } from './imports'
 import { plans } from './schema'
-import { finish } from './statement-pdf'
+import { finish, type StatementIdentity } from './statement-pdf'
+import { bankNameFor } from './sms/banks'
 
 export async function sarvam(path: string, data?: object) {
   const key = process.env.SARVAM_API_KEY
@@ -69,7 +70,7 @@ function local(question: string, rows: Awaited<ReturnType<typeof ledger>>) {
     group: /by merchant/.test(q) ? 'merchant' : 'category',
   })
 }
-export async function extractStatement(data: string) {
+export async function extractStatement(data: string, identity?: StatementIdentity) {
   const form = new FormData()
   const fields = ['date', 'description', 'reference', 'debit', 'credit', 'balance']
   const properties = Object.fromEntries(
@@ -96,6 +97,12 @@ export async function extractStatement(data: string) {
     JSON.stringify({
       type: 'object',
       properties: {
+        suffix: {
+          type: 'string',
+          description:
+            'Only the final four printed digits of the statement account in the header. Empty if missing or ambiguous. Never use transaction accounts.',
+        },
+        bank: { type: 'string', description: 'Issuing bank in statement header only.' },
         rows: {
           type: 'array',
           description:
@@ -123,6 +130,15 @@ export async function extractStatement(data: string) {
         result.rows.length > 500
       )
         fail('Incomplete extraction. Use CSV.')
+      if (
+        identity &&
+        typeof result.suffix === 'string' &&
+        /^\d{4}$/.test(result.suffix) &&
+        annotations?.suffix?.confidence >= 0.95
+      )
+        identity.account ??= result.suffix
+      if (identity && typeof result.bank === 'string' && annotations?.bank?.confidence >= 0.95)
+        identity.bank ??= bankNameFor(result.bank)
       return finish(
         result.rows.map((row: Record<string, string | null>, i: number) => {
           for (const key of fields) {
