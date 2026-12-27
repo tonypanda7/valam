@@ -13,6 +13,13 @@ const { syncSmsForUser, isSMS } = require('../apps/api/dist/sms/smsSyncService.j
 const finance = require('../apps/api/dist/finance.js')
 const { extractSms, postingTime } = require('../apps/api/dist/sms/extract.js')
 const { payeeNames } = require('../apps/api/dist/payee.js')
+const { completeMerchant } = require('../apps/api/dist/merchant-label.js')
+const complete = completeMerchant(['GREENS FOOD COURT', 'GREEN S FOOD COURT'])
+assert.equal(complete('GREENS F'), 'GREENS FOOD COURT')
+assert.equal(complete('GREEN SF'), 'GREENS FOOD COURT')
+assert.equal(complete('GREEN S'), 'GREEN S')
+assert.equal(completeMerchant(['GREENS CAFE', 'GREENS COFFEE SHOP'])('GREENS C'), 'GREENS C')
+assert.equal(extractSms('Acct XX4821 Dr INR 55 UPI/DR/123456789012/GREENS FOOD COURT/UTIB/handle/UPI').description, 'GREENS FOOD COURT')
 const { referenceBlocks, statementIdentity, wrappedDescription } = require('../apps/api/dist/statement-pdf.js')
 const { normalize } = require('../apps/api/dist/imports.js')
 const cell = (x, text) => ({ x, end: x + 40, text })
@@ -163,7 +170,7 @@ try {
   assert.equal(first.success, 1)
   assert.equal(first.skipped, 3)
   assert.equal((await syncSmsForUser(id, messages)).skipped, 4)
-  assert.equal(calls, 1) // Only the independent merchant classification uses Sarvam.
+  assert.equal(calls, 0) // A clear cafe name needs neither extraction nor classification AI.
   const statement = { account: '4821', confirm: true, kind: 'CSV', data: sample('reconciliation.csv') }
   await assert.rejects(
     call('imports', { ...statement, data: statement.data.replace('9400', '9401') }),
@@ -432,6 +439,21 @@ try {
   const fallback = (await call('ledger', undefined, tokens[1])).rows.find(r => r.smsId === '163')
   assert.equal(fallback.merchant, 'Canara Bank')
   assert.equal(fallback.narration, 'WEB')
+  const foodSms = ['GREENS F', 'GREENS FOOD COURT'].map((label, i) => ({
+    ...longer, smsId: String(170 + i),
+    smsBody: `INR ${780 + i} debited from A/c XX3862 to ${label}; UPI: 10000000004${i}`,
+  }))
+  await syncSmsForUser(second, foodSms)
+  const food = (await call('ledger', undefined, tokens[1])).rows.find(r => r.smsId === '170')
+  assert.deepEqual([food.merchant, food.category, food.narration], ['GREENS FOOD COURT', 'FOOD', 'GREENS F'])
+  const purchase = (ref, label) => call('imports', {
+    automatic: true, kind: 'CSV',
+    data: `Bank,Axis Bank\nAccount,XX0917\nDate,Description,Reference,Debit,Credit\n${today},${label},${ref},81,`,
+  })
+  await purchase('PUR1', 'GREENS F')
+  await purchase('PUR2', 'GREENS FOOD COURT')
+  const enriched = (await call('ledger')).rows.find(r => r.reference === 'PUR1')
+  assert.deepEqual([enriched.merchant, enriched.category, enriched.narration], ['GREENS FOOD COURT', 'Food', 'GREENS F'])
   console.log('PASS reconciliation, isolation, linked spending, multilingual totals, plans and forecast')
 } finally {
   for (const token of tokens) await call('account', undefined, token, 'DELETE')

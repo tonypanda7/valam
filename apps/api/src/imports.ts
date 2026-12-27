@@ -12,6 +12,7 @@ import { comparePayment } from './reconcile'
 import { resolveBank } from './bank-accounts'
 import { payeeNames } from './payee'
 import { noteCategory, statementDetails } from './statement-details'
+import { completeMerchant, enrichMerchants, foodMerchant } from './merchant-label'
 
 export function day(d = new Date()) {
   return new Date(+d + 19800000).toISOString().slice(0, 10)
@@ -343,8 +344,19 @@ export class Imports {
         records.map((r) => r.payee),
         allowAI,
       )
+      const prior = await db
+        .select({ payee: entries.payee })
+        .from(entries)
+        .where(and(eq(entries.memberId, memberId), eq(entries.source, 'Statement')))
+      const complete = completeMerchant([
+        ...prior.map((r) => r.payee),
+        ...records.map((r) => r.payee),
+      ])
       records.forEach((row, i) => {
-        row.payee = names[i] ?? identity.bank ?? bank?.name ?? `Bank ••${account}`
+        const name = names[i]
+        row.payee = name ? complete(name) : (identity.bank ?? bank?.name ?? `Bank ••${account}`)
+        if (row.paise < 0 && row.category === 'Other' && foodMerchant(row.payee))
+          row.category = 'Food'
       })
       if (scanned) {
         const { labelStatement } = await import('./statement-ai.js')
@@ -487,6 +499,17 @@ export class Imports {
           if ((prior.account?.length ?? 0) < 4 || prior.account === '0000')
             Object.assign(patch, { account, reference: row.reference })
           if (prior.source === 'SMS' && !sameKind.has(entryId)) {
+            if (
+              prior.payee &&
+              prior.classification?.categorySource !== 'MANUAL' &&
+              completeMerchant([row.payee])(prior.payee) !== prior.payee
+            ) {
+              patch.payee = row.payee
+              if (!prior.note && row.paise < 0 && foodMerchant(row.payee)) {
+                patch.category = 'Food'
+                patch.classification = { categorySource: 'STATEMENT', needsReview: false }
+              }
+            }
             if (!prior.note && row.note) {
               patch.note = row.note
               if (noteCategory(row.note) && prior.classification?.categorySource !== 'MANUAL') {
@@ -522,6 +545,12 @@ export class Imports {
           .insert(banks)
           .values({ memberId, suffix: account, name: 'Bank' })
           .onConflictDoNothing()
+      await enrichMerchants(
+        tx,
+        memberId,
+        'Statement',
+        records.map((r) => r.payee),
+      )
       return { added, existing: used.size }
     })
   }

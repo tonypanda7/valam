@@ -41,7 +41,7 @@ Field rules:
   between the user's own accounts/wallets (e.g. "own account transfer", self IMPS)
 - accountNumber: the masked/visible digits of the account number as a string, or null if the SMS doesn't contain one
 - bankName: full bank name if identifiable from body or sender, else null — do NOT guess
-- description: merchant name, payee, or transaction reference, kept short. If a real debit/credit is
+- description: full printed merchant or payee name, including business descriptors. Never abbreviate it. If a real debit/credit is
   present but NO merchant/payee/reference exists (e.g. a bare "INR 600.00 debited"), use "Debit" for
   expenses or "Credit" for income as the description — still return the transaction, never return
   {"isTransaction": false} merely because the description is missing.

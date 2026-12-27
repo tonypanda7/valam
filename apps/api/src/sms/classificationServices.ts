@@ -1,4 +1,5 @@
 import { counterparty } from '../counterparty'
+import { foodMerchant } from '../merchant-label'
 import prisma from './storage'
 import type { Category, CategorySource, IdentifierType } from './storage'
 import { classifySarvam } from './sarvamService'
@@ -37,7 +38,7 @@ export const classifyTransaction = async (userId: string, transactionId: string,
   // priority 1 : personal history
 
   const personalHistory = await prisma.userCategoryHistory.findFirst({ where: { identifier, userId } })
-  if (personalHistory) {
+  if (personalHistory && (personalHistory.source === 'MANUAL' || !foodMerchant(description))) {
     await prisma.transaction.update({
       where: { id: transactionId },
       data: {
@@ -52,6 +53,14 @@ export const classifyTransaction = async (userId: string, transactionId: string,
     await prisma.userCategoryHistory.update({
       where: { id: personalHistory.id },
       data: { useCount: { increment: 1 } },
+    })
+    return
+  }
+
+  if (foodMerchant(description)) {
+    await prisma.transaction.update({
+      where: { id: transactionId },
+      data: { category: 'FOOD', categorySource: 'RULE', needsReview: false },
     })
     return
   }

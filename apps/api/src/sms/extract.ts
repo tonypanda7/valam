@@ -59,7 +59,7 @@ export function fields(body: string) {
   const remitter = text.match(
     /\b(?:NEFT|RTGS|IMPS)\s+(?:by|from)\s+(?:(?:sender|remitter)[: ]+)?([^,;|]+)/i,
   )
-  const upi = text.match(/\bUPI\/(?:P2[AMP]\/)?\d{10,18}\/([^/;|,]+)/i)
+  const upi = text.match(/\bUPI\/(?:(?:P2[AMP]|DR|CR)\/)?\d{10,18}\/([^/;|,]+)/i)
   const labelled = text.match(
     /\b(?:payee|merchant|beneficiary|remitter|sender)(?: name)?\s*[:=-]\s*([^;,|/]+)/i,
   )
