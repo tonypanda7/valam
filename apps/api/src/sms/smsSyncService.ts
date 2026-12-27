@@ -109,6 +109,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                   userId,
                   savedTransaction.id,
                   savedTransaction.description,
+                  sms.smsBody,
                 ).catch(() => console.warn('[SmsSync] Classification failed')),
               )
 

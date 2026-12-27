@@ -174,7 +174,7 @@ export default {
         .onConflictDoUpdate({
           target: [rules.memberId, rules.merchant],
           set: { category: c.category, origin: c.source, useCount: sql`${rules.useCount}+1` },
-          setWhere: c.source === 'AI' ? ne(rules.origin, 'MANUAL') : undefined,
+          setWhere: c.source === 'MANUAL' ? undefined : ne(rules.origin, 'MANUAL'),
         })
     },
   },

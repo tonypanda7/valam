@@ -13,6 +13,12 @@ const { syncSmsForUser, isSMS } = require('../apps/api/dist/sms/smsSyncService.j
 const finance = require('../apps/api/dist/finance.js')
 const { extractSms, postingTime } = require('../apps/api/dist/sms/extract.js')
 const { payeeNames } = require('../apps/api/dist/payee.js')
+const { merchantCategory } = require('../apps/api/dist/merchant-category.js')
+for (const name of ['Ashwin Food Court', 'ASHWIN F', 'ASWIN SF', 'ASWINS F', 'RISHABHF', 'Wow! Momo'])
+  assert.equal(merchantCategory(name), 'Food')
+for (const name of ['Ravi', 'Shyamm', 'Ashwin', 'ASWIN S', 'Ashwin Finance', 'RISHABH', 'Chaitra'])
+  assert.equal(merchantCategory(name), undefined)
+assert.equal(merchantCategory('Chaitra', 'UPI/P2M/100000000001/Chaitra'), 'Food')
 assert.equal(extractSms('Acct XX4821 Dr INR 55 UPI/DR/123456789012/GREENS FOOD COURT/UTIB/handle/UPI').description, 'GREENS FOOD COURT')
 const { referenceBlocks, statementIdentity, wrappedDescription } = require('../apps/api/dist/statement-pdf.js')
 const { normalize } = require('../apps/api/dist/imports.js')
@@ -433,13 +439,13 @@ try {
   const fallback = (await call('ledger', undefined, tokens[1])).rows.find(r => r.smsId === '163')
   assert.equal(fallback.merchant, 'Canara Bank')
   assert.equal(fallback.narration, 'WEB')
-  const foodSms = ['GREENS F', 'GREENS FOOD COURT'].map((label, i) => ({
+  const foodSms = ['ASHWIN F', 'ASHWIN FOOD COURT'].map((label, i) => ({
     ...longer, smsId: String(170 + i),
     smsBody: `INR ${780 + i} debited from A/c XX3862 to ${label}; UPI: 10000000004${i}`,
   }))
   await syncSmsForUser(second, foodSms)
   const food = (await call('ledger', undefined, tokens[1])).rows.find(r => r.smsId === '170')
-  assert.deepEqual([food.merchant, food.narration], ['GREENS F', 'GREENS F'])
+  assert.deepEqual([food.merchant, food.narration, food.category], ['ASHWIN F', 'ASHWIN F', 'FOOD'])
   const purchase = (ref, label) => call('imports', {
     automatic: true, kind: 'CSV',
     data: `Bank,Axis Bank\nAccount,XX0917\nDate,Description,Reference,Debit,Credit\n${today},${label},${ref},81,`,
@@ -448,6 +454,19 @@ try {
   await purchase('PUR2', 'GREENS FOOD COURT')
   const printed = (await call('ledger')).rows.find(r => r.reference === 'PUR1')
   assert.deepEqual([printed.merchant, printed.category, printed.narration], ['GREENS F', 'Other', 'GREENS F'])
+  await purchase('PUR3', 'UPI/DR/100000000055/ASWINS F/YESB/handle/UPI')
+  await purchase('PUR4', 'UPI/DR/100000000056/ASWINS F/YESB/handle/gym')
+  const mapped = (await call('ledger')).rows
+  for (const [ref, category] of [['PUR3','Food'],['PUR4','Health']]) {
+    const row = mapped.find(r => r.reference === ref)
+    assert.deepEqual([row.merchant, row.category], ['ASWINS F', category])
+  }
+  const privateRule = async (member, label) => (await db.$client.query(
+    'select category, origin from rules where member_id=$1 and merchant=$2', [member, label],
+  )).rows
+  assert.deepEqual(await privateRule(id, 'ASWINS F'), [{category:'FOOD', origin:'RULE'}])
+  assert.deepEqual(await privateRule(second, 'ASHWIN F'), [{category:'FOOD', origin:'RULE'}])
+  assert.deepEqual(await privateRule(second, 'ASWINS F'), [])
   console.log('PASS reconciliation, isolation, linked spending, multilingual totals, plans and forecast')
 } finally {
   for (const token of tokens) await call('account', undefined, token, 'DELETE')

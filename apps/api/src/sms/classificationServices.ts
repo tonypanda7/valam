@@ -2,10 +2,7 @@ import { counterparty } from '../counterparty'
 import prisma from './storage'
 import type { Category, CategorySource, IdentifierType } from './storage'
 import { classifySarvam } from './sarvamService'
-
-function foodMerchant(label: string) {
-  return /\b(?:food court|restaurant|bakery|coffee shop|cafe)\b/i.test(label)
-}
+import { dictionaryCategory, merchantCategory } from '../merchant-category'
 
 export const extractIdentifier = (description: string) => {
   const identifier = description.match(/([a-zA-Z0-9._-]+@[a-zA-Z]+)/i)
@@ -32,7 +29,12 @@ export const upiCategoryIdentifier = (upi: string): IdentifierType => {
   return 'MERCHANT_NAME'
 }
 
-export const classifyTransaction = async (userId: string, transactionId: string, description: string) => {
+export const classifyTransaction = async (
+  userId: string,
+  transactionId: string,
+  description: string,
+  narration = '',
+) => {
   // A bare movement has no merchant evidence. Keep it in review.
   if (/^(?:debit|credit)$/i.test(description)) return
   const identifier = extractIdentifier(description)
@@ -40,8 +42,14 @@ export const classifyTransaction = async (userId: string, transactionId: string,
 
   // priority 1 : personal history
 
-  const personalHistory = await prisma.userCategoryHistory.findFirst({ where: { identifier, userId } })
-  if (personalHistory && (personalHistory.source === 'MANUAL' || !foodMerchant(description))) {
+  const personalHistory = await prisma.userCategoryHistory.findFirst({
+    where: { identifier, userId },
+  })
+  const mapped = merchantCategory(description, narration)
+  if (
+    personalHistory &&
+    (personalHistory.source === 'MANUAL' || (!mapped && personalHistory.source !== 'RULE'))
+  ) {
     await prisma.transaction.update({
       where: { id: transactionId },
       data: {
@@ -60,11 +68,14 @@ export const classifyTransaction = async (userId: string, transactionId: string,
     return
   }
 
-  if (foodMerchant(description)) {
+  if (mapped) {
+    const category = mapped === 'Bills' ? 'UTILITIES' : mapped.toUpperCase()
     await prisma.transaction.update({
       where: { id: transactionId },
-      data: { category: 'FOOD', categorySource: 'RULE', needsReview: false },
+      data: { category, categorySource: 'RULE', needsReview: false },
     })
+    if (dictionaryCategory(description, narration))
+      await upsertUserTable(userId, identifier, identifierType, category, 'RULE')
     return
   }
 

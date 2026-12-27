@@ -59,6 +59,8 @@ In **Import → PDF**, Valam parses the text layer first. Enable **Sarvam fallba
 
 Statements display the name printed on each row, including abbreviations. Valam never expands names from other payments. For SMS, only uncertain name fragments, stripped of payment details, are sent to Sarvam 105B for name cleanup. If no label is available Valam displays the bank name. The original description is preserved separately from the display label and the label does not participate in duplicate detection.
 
+SMS and statements share a category-only merchant dictionary in `apps/api/src/merchant-category.ts`. Known truncated spellings such as `ASWINS F` map to Food without changing the payee. Purpose notes and manual category corrections take precedence over this dictionary.
+
 With dev running, `npm test` creates and deletes isolated synthetic users. It checks concurrent reimports, ambiguous matches, authorization, reimbursements, three-language queries, planning, forecasts and source deletion.
 
 `npm run check` builds the API and checks mobile types. After changes to `apps/api/src/schema.ts`, run `npm run migrate:generate --prefix apps/api` and review the generated SQL. Migrations apply when the API starts.

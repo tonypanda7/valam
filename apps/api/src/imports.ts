@@ -11,6 +11,8 @@ import { pdf, statementIdentity, type StatementIdentity } from './statement-pdf'
 import { comparePayment } from './reconcile'
 import { resolveBank } from './bank-accounts'
 import { noteCategory, statementDetails } from './statement-details'
+import { dictionaryCategory, merchantCategory } from './merchant-category'
+import { extractIdentifier } from './sms/classificationServices'
 
 export function day(d = new Date()) {
   return new Date(+d + 19800000).toISOString().slice(0, 10)
@@ -148,20 +150,7 @@ export async function normalize(
     const merchant = z.string().trim().min(1).max(2000).parse(name)
     const { note, time, party } = statementDetails(merchant, when)
     const category =
-      noteCategory(note) ??
-      (paise > 0
-        ? 'Income'
-        : /swiggy|zomato|cafe|restaurant|food/i.test(party)
-          ? 'Food'
-          : /bus|uber|ola\b|metro|rail/i.test(party)
-            ? 'Transport'
-            : /pharma|hospital/i.test(party)
-              ? 'Health'
-              : /amazon|flipkart/i.test(party)
-                ? 'Shopping'
-                : /electricity|broadband/i.test(party)
-                  ? 'Bills'
-                  : 'Other')
+      noteCategory(note) ?? (paise > 0 ? 'Income' : (merchantCategory(party, merchant) ?? 'Other'))
     return {
       sourceKey,
       account,
@@ -339,7 +328,7 @@ export class Imports {
         .where(and(eq(banks.memberId, memberId), eq(banks.suffix, account)))
       const allowAI = settings.documents && !input.local
       // Use only the counterparty printed on this row, even when abbreviated.
-      const named = records.filter(r => r.payee)
+      const named = records.filter((r) => r.payee)
       for (const row of records)
         if (!row.payee) row.payee = identity.bank ?? bank?.name ?? `Bank ••${account}`
       if (scanned) {
@@ -393,16 +382,28 @@ export class Imports {
         for (const e of strong) counts.set(e.id, (counts.get(e.id) ?? 0) + 1)
       }
       const reserved = new Set([...exactMatches.values()].filter((id) => counts.get(id) === 1))
+      const remembered = new Map<string, string>()
       const rows = records.map((row) => {
+        const identifier = extractIdentifier(row.payee)
+        const mapped = row.paise < 0 ? dictionaryCategory(row.payee, row.merchant) : undefined
+        const matches = categories.filter(
+          (c) =>
+            (mapped && c.merchant === identifier) ||
+            c.merchant === row.merchant.toLowerCase() ||
+            c.merchant.toLowerCase() === row.payee.toLowerCase() ||
+            c.merchant.toLowerCase() ===
+              counterparty(row.narration ?? row.merchant).toLowerCase() ||
+            c.merchant.toLowerCase() === counterparty(row.merchant).toLowerCase(),
+        )
+        const history =
+          matches.find((c) => c.origin === 'MANUAL') ?? matches.find((c) => c.origin !== 'RULE')
+        if (mapped && identifier && history?.origin !== 'MANUAL')
+          remembered.set(identifier, mapped === 'Bills' ? 'UTILITIES' : mapped.toUpperCase())
         row.category =
           noteCategory(row.note) ??
-          categories.find(
-            (c) =>
-              c.merchant === row.merchant.toLowerCase() ||
-              c.merchant.toLowerCase() ===
-                counterparty(row.narration ?? row.merchant).toLowerCase() ||
-              c.merchant.toLowerCase() === counterparty(row.merchant).toLowerCase(),
-          )?.category ??
+          (history?.origin === 'MANUAL' ? history.category : undefined) ??
+          (row.paise < 0 ? merchantCategory(row.payee, row.merchant) : undefined) ??
+          history?.category ??
           row.category
         const exact = byKey.get(row.sourceKey)
         if (
@@ -447,6 +448,22 @@ export class Imports {
           engine,
           preview,
         }
+      if (remembered.size)
+        await tx
+          .insert(rules)
+          .values(
+            [...remembered].map(([merchant, category]) => ({
+              memberId,
+              merchant,
+              category,
+              origin: 'RULE',
+            })),
+          )
+          .onConflictDoUpdate({
+            target: [rules.memberId, rules.merchant],
+            set: { category: sql`excluded.category`, origin: 'RULE' },
+            setWhere: sql`${rules.origin} <> 'MANUAL'`,
+          })
       const last = day(records.at(-1)!.recordedAt),
         balance = records.at(-1)!.balance
       const added = rows.length - used.size
@@ -481,8 +498,19 @@ export class Imports {
           if ((prior.account?.length ?? 0) < 4 || prior.account === '0000')
             Object.assign(patch, { account, reference: row.reference })
           if (prior.source === 'SMS' && !sameKind.has(entryId)) {
-            if (prior.classification?.categorySource !== 'MANUAL' &&
-                statementDetails(row.merchant, day(row.recordedAt)).party)
+            if (
+              row.paise < 0 &&
+              !prior.note &&
+              prior.classification?.categorySource !== 'MANUAL' &&
+              merchantCategory(row.payee, row.merchant)
+            ) {
+              patch.category = row.category
+              patch.classification = { categorySource: 'STATEMENT', needsReview: false }
+            }
+            if (
+              prior.classification?.categorySource !== 'MANUAL' &&
+              statementDetails(row.merchant, day(row.recordedAt)).party
+            )
               patch.payee = row.payee
             if (!prior.note && row.note) {
               patch.note = row.note
