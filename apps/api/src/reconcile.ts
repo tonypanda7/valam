@@ -1,8 +1,7 @@
 type Payment = {
   account: string | null
-  reference: string | null
-  merchant: string
-  narration?: string
+  bank?: string
+  timeSource?: string | null
   recordedAt: Date
   paise: number
 }
@@ -14,22 +13,25 @@ export function bankReference(text: string) {
   )?.[1]
   return token && /\d{6}/.test(token) ? token.toUpperCase() : null
 }
-function ref(p: Payment) {
-  const raw = p.reference?.toUpperCase()
-  return raw && /^[A-Z0-9]{12,22}$/.test(raw) && /\d{6}/.test(raw)
-    ? raw
-    : (bankReference(raw ?? '') ?? bankReference(p.narration ?? p.merchant))
-}
 const istDay = (date: Date) => Math.floor((+date + 19800000) / 86400000)
+export function paymentKey(p: Payment) {
+  if (
+    !p.bank ||
+    !p.account ||
+    p.account === '0000' ||
+    p.account.length !== 4 ||
+    p.timeSource !== 'bank'
+  )
+    return
+  return `${p.bank}:${p.account}:${p.paise}:${p.recordedAt.toISOString()}`
+}
 export function comparePayment(a: Payment, b: Payment) {
-  if (a.paise !== b.paise) return
-  const leftAccount = a.account === '0000' ? '' : (a.account ?? '')
-  const rightAccount = b.account === '0000' ? '' : (b.account ?? '')
-  if (!leftAccount.endsWith(rightAccount) && !rightAccount.endsWith(leftAccount)) return
-  const known = leftAccount.length === 4 && rightAccount.length === 4
-  const days = Math.abs(istDay(a.recordedAt) - istDay(b.recordedAt))
-  const left = ref(a),
-    right = ref(b)
-  if (left && left === right && days <= 7) return known ? 'exact' : 'review'
-  if (days <= 3) return 'review'
+  // Partial account masks are resolved by resolveBank before matching.
+  if (!a.account || a.account === '0000' || a.account !== b.account || a.paise !== b.paise) return
+  if (a.bank && b.bank && a.bank !== b.bank) return
+  if (istDay(a.recordedAt) !== istDay(b.recordedAt)) return
+  if (a.timeSource !== 'bank' || b.timeSource !== 'bank') return 'review'
+  if (+a.recordedAt !== +b.recordedAt) return
+  const key = paymentKey(a)
+  return key && key === paymentKey(b) ? 'exact' : 'review'
 }

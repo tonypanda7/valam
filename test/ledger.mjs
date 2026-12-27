@@ -361,12 +361,12 @@ try {
   assert.deepEqual(await call('imports', direct), { added: 3, existing: 0 })
   assert.deepEqual(await call('imports', direct), { added: 0, existing: 3 })
   assert((await call('ledger')).accounts.some(a => a.suffix === '0917' && a.name === 'Axis Bank'))
-  // Same account, direction and bank reference, but unrelated merchant strings
-  // and a four-day posting lag. Test both ingestion orders and manual review.
+  // Different payees and references, same printed payment time. A matching
+  // reference with a different time cannot bridge two payments.
   const shifted = n => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10)
-  const csv = (reference, amount, offset) => ({
+  const csv = (reference, amount, offset, clock='12:30:23') => ({
     account: '4821', kind: 'CSV', confirm: true,
-    data: `date,description,reference,debit,credit\n${shifted(offset)},Card settlement,${reference},${amount},`,
+    data: `Bank,Canara Bank\ndate,description,reference,debit,credit\n${shifted(offset)} ${clock},Card settlement,${reference},${amount},`,
   })
   const alert = async (id, amount, reference) => {
     finance.sarvam = async (_path, req) => {
@@ -376,19 +376,19 @@ try {
       return { choices: [{ message: { content: JSON.stringify(result) } }] }
     }
     return syncSmsForUser(second, [{
-      ...alerts[0], smsId: id, smsBody: `A/c XX4821 INR ${amount} debited to Cafe receipt. UPI Ref No: ${reference}`,
+      ...alerts[0], smsId: id, smsBody: `A/c XX4821 INR ${amount} debited to Cafe receipt on ${today} 12:30:23. UPI Ref No: ${reference}`,
     }])
   }
   const upload = body => call('imports', body, tokens[1])
   assert.equal((await alert('136', 201, '123456789012')).success, 1)
-  const later = csv('123456789012', 201, 4)
+  const later = csv('T201', 201, 0)
   assert.equal((await upload(later)).existing, 1)
   assert.equal((await upload(later)).added, 0)
-  const earlier = csv('123456789013', 202, -4)
+  const earlier = csv('T202', 202, 0)
   await upload(earlier)
   assert.equal((await alert('137', 202, '123456789013')).skipped, 1)
   assert.equal((await upload(earlier)).added, 0)
-  await upload(csv('T203', 203, -2))
+  await upload(csv('T203', 203, 0, ''))
   assert.equal((await alert('138', 203, '')).pending, 1)
   const [review] = (await call('sms/status', undefined, tokens[1])).reviews
   assert.equal(review.candidates.length, 1)
@@ -398,6 +398,8 @@ try {
   const after = (await call('ledger', undefined, tokens[1])).rows
   assert.equal(after.length, saved.length + 3)
   assert.equal(after.filter(r => r.verified && r.source === 'SMS').length, 3)
+  assert.equal((await upload(csv('123456789012',201,0,'12:30:24'))).added,1)
+  assert.equal((await alert('139',201,'999999999999')).skipped,1)
   assert.equal((await call('sms/status', undefined, tokens[1])).reviews.length, 0)
   let extractionCalls = 0
   finance.sarvam = async (_path, req) => {
@@ -482,6 +484,7 @@ try {
   assert.deepEqual(await privateRule(second, 'ASWINS F'), [])
   console.log('PASS reconciliation, isolation, linked spending, multilingual totals, plans and forecast')
 } finally {
-  for (const token of tokens) await call('account', undefined, token, 'DELETE')
+  const { Accounts } = require('../apps/api/dist/accounts.js')
+  for (const token of tokens) await new Accounts().erase('Bearer '+token)
   await db.$client.end()
 }

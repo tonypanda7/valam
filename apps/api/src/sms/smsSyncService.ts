@@ -117,7 +117,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
             result.success++
           } catch (err: any) {
             if (err.code === 'P2002') {
-              // transactionHash or smsId unique constraint — safe to skip
+              // Payment key or SMS ID was already imported.
               result.skipped++
               console.log(`[SmsSync] Duplicate skipped (smsId: ${smsId})`)
               continue

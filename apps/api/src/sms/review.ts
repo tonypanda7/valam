@@ -1,7 +1,7 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../accounts'
 import { fail, lock, type Tx } from '../imports'
-import { entries, pendingAlerts } from '../schema'
+import { banks, entries, pendingAlerts } from '../schema'
 import { comparePayment } from '../reconcile'
 import { bankNameFor } from './banks'
 
@@ -43,14 +43,22 @@ export async function saveAlert(
   smsId: string,
   payment: Payment,
   choice?: string,
+  senderBank?: string,
 ) {
   const row = { ...payment, recordedAt: new Date(payment.recordedAt) }
   const candidates = await tx
-    .select()
+    .select({ entry: entries, name: banks.name })
     .from(entries)
-    .where(and(statements(memberId), eq(entries.paise, row.paise)))
-  const possible = candidates.filter((e) => comparePayment(row, e))
-  const strong = possible.filter((e) => comparePayment(row, e) === 'exact')
+    .innerJoin(banks, and(eq(banks.memberId, entries.memberId), eq(banks.suffix, entries.account)))
+    .where(
+      and(statements(memberId), eq(entries.paise, row.paise), eq(entries.account, row.account)),
+    )
+  const possible = candidates.flatMap(({ entry, name }) => {
+    const bank = bankNameFor(name)
+    const result = comparePayment({ ...row, bank: senderBank }, { ...entry, bank })
+    return result ? [{ ...entry, result }] : []
+  })
+  const strong = possible.filter((e) => e.result === 'exact')
   const match = choice
     ? possible.find((e) => e.id === choice)
     : strong.length === 1

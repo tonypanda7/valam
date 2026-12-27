@@ -7,8 +7,9 @@ import { parse } from 'csv-parse/sync'
 import { z } from 'zod'
 import { current, db } from './accounts'
 import { entries, batches, evidence, rules, banks, members } from './schema'
-import { pdf, statementIdentity, type StatementIdentity } from './statement-pdf'
-import { comparePayment } from './reconcile'
+import { pdf, finish, statementIdentity, type StatementIdentity } from './statement-pdf'
+import { bankNameFor } from './sms/banks'
+import { comparePayment, paymentKey } from './reconcile'
 import { resolveBank } from './bank-accounts'
 import { noteCategory, statementDetails } from './statement-details'
 import { dictionaryCategory, merchantCategory } from './merchant-category'
@@ -75,8 +76,12 @@ function csvStatement(data: string, identity: StatementIdentity) {
   const key = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '')
   const start = lines.findIndex(
     (line) =>
-      line.some((c) => /^(date|transactiondate|txndate)$/.test(key(c))) &&
-      line.some((c) => /^(description|narration|particulars)$/.test(key(c))),
+      line.some((c) => /^(transaction|post|txn|tran)?date(andtime|time)?$/.test(key(c))) &&
+      line.some((c) =>
+        /^(description|narration|particulars|transactionremarks|(?:transaction)?details)$/.test(
+          key(c),
+        ),
+      ),
   )
   if (start < 0) fail('Check CSV headers.')
   const columns = lines[start].map(key)
@@ -98,16 +103,33 @@ function csvStatement(data: string, identity: StatementIdentity) {
         heading.push(`${label}: ${value}`)
   }
   Object.assign(identity, statementIdentity(heading.join('\n')))
-  const indices = [
-    /^(date|transactiondate|txndate)$/,
-    /^(description|narration|particulars)$/,
-    /^(reference|referenceno|ref|refno|utr|transactionid)$/,
-    /^(debit|withdrawal|withdrawals)$/,
-    /^(credit|deposit|deposits)$/,
-    /^(balance|runningbalance|closingbalance)$/,
-  ].map((pattern) => columns.findIndex((col) => pattern.test(col)))
-  if (indices.slice(0, 5).includes(-1)) fail('Check CSV headers.')
-  return rows.map((row) => indices.filter((i) => i >= 0).map((i) => row[i]))
+  const index = (pattern: RegExp) => columns.findIndex((col) => pattern.test(col))
+  const date = index(/^(transaction|post|txn|tran)?date(andtime|time)?$/)
+  const time = index(/^(txn|transaction)?time$/)
+  const description = index(
+    /^(description|narration|particulars|transactionremarks|(?:transaction)?details)$/,
+  )
+  const ref = index(
+    /^(reference|referenceno|ref|refno|utr|transactionid|chequenumber|chequenoreferenceno|chqrefno|chqno)$/,
+  )
+  const debit = index(/^(debits?|withdrawals?)(amt|amount)?(inr)?$/)
+  const credit = index(/^(credits?|deposits?)(amt|amount)?(inr)?$/)
+  const balance = index(/^(running|closing)?balance(inr)?$/)
+  const amount = index(/^(withdrawaldrdepositcr|amount|amountinr)$/)
+  const direction = index(/^(drcr|type|debitcredit)$/)
+  if (amount < 0 && (debit < 0 || credit < 0)) fail('Check CSV headers.')
+  return finish(
+    rows.map((row) => ({
+      date: [row[date], row[time]].filter(Boolean).join(' '),
+      merchant: row[description],
+      reference: row[ref],
+      debit: row[debit],
+      credit: row[credit],
+      balance: row[balance],
+      amount: row[amount],
+      direction: row[direction],
+    })),
+  )
 }
 function cents(value: string) {
   const clean = value.replace(/,/g, '')
@@ -127,9 +149,14 @@ export async function normalize(
     last = ''
   const seen = new Set<string>()
   return rows.map(([d, name, ref, dr, cr, b]) => {
-    const when = date(d),
+    const [printedDate, clock] = d.split('T')
+    const when = date(printedDate),
       reference = z.string().trim().min(1).max(120).parse(ref).toUpperCase()
-    const sourceKey = account + ':' + reference
+    const merchant = z.string().trim().min(1).max(2000).parse(name)
+    const { note, time, party } = statementDetails(merchant, when)
+    const recordedAt = new Date(`${when}T${clock ?? time ?? '12:00:00'}+05:30`)
+    const sourceKey =
+      account + ':' + reference + (clock || time ? ':' + recordedAt.toISOString() : '')
     const debit = cents(dr || '0'),
       credit = cents(cr || '0'),
       paise = credit - debit
@@ -147,8 +174,6 @@ export async function normalize(
     previous = balance
     last = when
     seen.add(sourceKey)
-    const merchant = z.string().trim().min(1).max(2000).parse(name)
-    const { note, time, party } = statementDetails(merchant, when)
     const category =
       noteCategory(note) ?? (paise > 0 ? 'Income' : (merchantCategory(party, merchant) ?? 'Other'))
     return {
@@ -162,8 +187,8 @@ export async function normalize(
       paise,
       category,
       balance,
-      timeSource: time ? 'bank' : 'date',
-      recordedAt: new Date(`${when}T${time ?? '12:00:00'}+05:30`),
+      timeSource: clock || time ? 'bank' : 'date',
+      recordedAt,
       source: 'Statement',
     }
   })
@@ -350,7 +375,18 @@ export class Imports {
     }
     return db.transaction(async (tx) => {
       await lock(tx, memberId)
-      if (confirm && identity.bank) await resolveBank(tx, memberId, identity.bank, account)
+      const resolved =
+        confirm && identity.bank
+          ? await resolveBank(tx, memberId, identity.bank, account)
+          : (
+              await tx
+                .select()
+                .from(banks)
+                .where(and(eq(banks.memberId, memberId), eq(banks.suffix, account)))
+            )[0]
+      const bank = resolved ? bankNameFor(resolved.name) : undefined
+      const compare = (row: Records[number], entry: typeof entries.$inferSelect) =>
+        comparePayment({ ...row, bank: identity.bank }, { ...entry, bank })
       const old = await tx
         .select()
         .from(entries)
@@ -373,13 +409,22 @@ export class Imports {
       }
       const used = new Set<string>()
       const alerts = old.filter((e) => e.source === 'SMS' && !sameKind.has(e.id))
+      // Index once instead of scanning the entire SMS history per statement row.
+      // A key occurring more than once on either side is ambiguous.
+      const byTime = new Map<string, string | null>()
+      for (const entry of old) {
+        if (entry.source !== 'SMS' && entry.source !== 'Statement') continue
+        const key = paymentKey({ ...entry, bank })
+        if (key) byTime.set(key, byTime.has(key) ? null : entry.id)
+      }
       const exactMatches = new Map<string, string>()
       const counts = new Map<string, number>()
       for (const row of records) {
-        if (byKey.has(row.sourceKey)) continue
-        const strong = alerts.filter((e) => comparePayment(row, e) === 'exact')
-        if (strong.length === 1) exactMatches.set(row.reference, strong[0].id)
-        for (const e of strong) counts.set(e.id, (counts.get(e.id) ?? 0) + 1)
+        const key = paymentKey({ ...row, bank: identity.bank })
+        const id = byKey.get(row.sourceKey)?.id ?? (key && byTime.get(key))
+        if (!id) continue
+        exactMatches.set(row.sourceKey, id)
+        counts.set(id, (counts.get(id) ?? 0) + 1)
       }
       const reserved = new Set([...exactMatches.values()].filter((id) => counts.get(id) === 1))
       const remembered = new Map<string, string>()
@@ -412,7 +457,7 @@ export class Imports {
             Math.abs(+exact.recordedAt - +row.recordedAt) > (exact.smsId ? 8 : 1) * 86400000)
         )
           fail('Reference conflict: ' + row.reference)
-        const auto = exactMatches.get(row.reference)
+        const auto = exactMatches.get(row.sourceKey)
         const confirmed = exact ?? (auto && reserved.has(auto) ? byId.get(auto) : undefined)
         // Direct imports link proven matches only. A similar amount alone
         // must never silently merge two distinct payments.
@@ -420,7 +465,7 @@ export class Imports {
           confirmed || automatic
             ? []
             : alerts
-                .filter((e) => !reserved.has(e.id) && comparePayment(row, e))
+                .filter((e) => !reserved.has(e.id) && compare(row, e))
                 .sort(
                   (a, b) =>
                     Math.abs(+a.recordedAt - +row.recordedAt) -
@@ -483,16 +528,19 @@ export class Imports {
           confirmedAt: new Date(),
         })
         .returning({ id: batches.id })
-      for (const { match, candidates, balance, narration, ...row } of rows) {
-        let entryId = match
-        if (!entryId)
-          entryId = (
-            await tx
-              .insert(entries)
-              .values({ ...row, memberId })
-              .returning({ id: entries.id })
-          )[0].id
-        else {
+      const fresh = rows
+        .filter((r) => !r.match)
+        .map(({ match, candidates, balance, narration, ...row }) => ({ ...row, memberId }))
+      const inserted = fresh.length
+        ? await tx
+            .insert(entries)
+            .values(fresh)
+            .returning({ key: entries.sourceKey, id: entries.id })
+        : []
+      const created = new Map(inserted.map((r) => [r.key, r.id]))
+      for (const row of rows) {
+        const entryId = row.match
+        if (entryId) {
           const prior = byId.get(entryId)!
           const patch: Partial<typeof entries.$inferInsert> = {}
           if ((prior.account?.length ?? 0) < 4 || prior.account === '0000')
@@ -529,10 +577,16 @@ export class Imports {
           if (Object.keys(patch).length)
             await tx.update(entries).set(patch).where(eq(entries.id, entryId))
         }
-        await tx
-          .insert(evidence)
-          .values({ memberId, batchId: batch.id, entryId, kind, fingerprint: row.sourceKey })
       }
+      await tx.insert(evidence).values(
+        rows.map((row) => ({
+          memberId,
+          batchId: batch.id,
+          entryId: row.match ?? created.get(row.sourceKey)!,
+          kind,
+          fingerprint: row.sourceKey,
+        })),
+      )
       if (balance !== undefined)
         await tx
           .insert(banks)

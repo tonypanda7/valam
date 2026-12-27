@@ -1,6 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useFocusEffect } from '@react-navigation/native'
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioRecorder,
+} from 'expo-audio'
+import { Mic, Square, Volume2, X } from 'lucide-react-native'
+import { readBinary } from '../../device'
 import {
   ActivityIndicator,
+  AppState,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -16,7 +27,8 @@ import { useAuth } from '../../hooks/useauth'
 import { request } from '../../data'
 
 type Message = { role: 'user' | 'assistant'; content: string; createdAt: string }
-type Chat = { messages: Message[]; used: number; limit: number }
+type Chat = { messages: Message[]; used: number; limit: number; date: string }
+const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10)
 
 const starters = [
   'Where does my money go this month?',
@@ -27,7 +39,7 @@ const starters = [
 
 // The transcript is never rendered as markup. Only text nodes are shown.
 export default function AskScreen() {
-  const { user } = useAuth()
+  const { user, tools } = useAuth()
   const { colors } = useTheme()
   // The tab dock floats above this screen, so the composer stays clear of it.
   const { bottom } = useSafeAreaInsets()
@@ -37,6 +49,120 @@ export default function AskScreen() {
   const [error, setError] = useState('')
   const [draft, setDraft] = useState('')
   const scroller = useRef<ScrollView>(null)
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
+  const player = useAudioPlayer()
+  const [voice, setVoice] = useState<'idle' | 'starting' | 'listening' | 'transcribing'>('idle')
+  const [speaking, setSpeaking] = useState<number | null>(null)
+  const generation = useRef(0)
+  const remaining =
+    chat && chat.date === today() ? Math.max(0, chat.limit - chat.used) : chat?.limit
+
+  const stopVoice = useCallback(() => {
+    generation.current++
+    player.pause()
+    setSpeaking(null)
+    if (recorder.isRecording)
+      void recorder
+        .stop()
+        .catch(() => {})
+        .finally(() => setAudioModeAsync({ allowsRecording: false }))
+    setVoice('idle')
+  }, [recorder, player])
+
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'background') stopVoice()
+      })
+      const playback = player.addListener('playbackStatusUpdate', (status) => {
+        if (status.didJustFinish) setSpeaking(null)
+      })
+      return () => {
+        subscription.remove()
+        playback.remove()
+        stopVoice()
+      }
+    }, [stopVoice, player]),
+  )
+
+  async function listen() {
+    if (!user.settings.voice) return tools('Profile')
+    if (voice !== 'idle' || pending) return
+    stopVoice()
+    const turn = generation.current
+    setError('')
+    setVoice('starting')
+    try {
+      if (!(await AudioModule.requestRecordingPermissionsAsync()).granted)
+        throw Error('Allow microphone access to dictate a question.')
+      if (turn !== generation.current) return
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
+      await recorder.prepareToRecordAsync()
+      if (turn !== generation.current) {
+        await recorder.stop()
+        await setAudioModeAsync({ allowsRecording: false })
+        return
+      }
+      recorder.record({ forDuration: 30 })
+      setVoice('listening')
+    } catch (e) {
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {})
+      if (turn === generation.current) {
+        setVoice('idle')
+        setError((e as Error).message)
+      }
+    }
+  }
+
+  const finish = useCallback(async () => {
+    if (voice !== 'listening') return
+    const turn = generation.current
+    setVoice('transcribing')
+    try {
+      await recorder.stop()
+      await setAudioModeAsync({ allowsRecording: false })
+      if (!recorder.uri) throw Error('No recording. Try again.')
+      const audio = await readBinary(recorder.uri)
+      if (turn !== generation.current) return
+      const { text } = await request<{ text: string }>('voice/transcribe', 'POST', {
+        audio,
+        web: Platform.OS === 'web',
+      })
+      if (turn === generation.current)
+        setDraft((previous) =>
+          [previous.trim(), text.trim()].filter(Boolean).join(' ').slice(0, 500),
+        )
+    } catch (e) {
+      if (turn === generation.current) setError((e as Error).message)
+    } finally {
+      if (turn === generation.current) setVoice('idle')
+    }
+  }, [recorder, voice])
+
+  useEffect(() => {
+    if (voice !== 'listening') return
+    const timer = setTimeout(() => void finish(), 25000)
+    return () => clearTimeout(timer)
+  }, [voice, finish])
+
+  async function speak(text: string, index: number) {
+    stopVoice()
+    if (speaking === index) return
+    const turn = generation.current
+    setError('')
+    setSpeaking(index)
+    try {
+      const { audio } = await request<{ audio: string }>('voice/speak', 'POST', { text })
+      if (turn !== generation.current) return
+      player.replace({ uri: 'data:audio/wav;base64,' + audio })
+      player.play()
+    } catch (e) {
+      if (turn === generation.current) {
+        setSpeaking(null)
+        setError((e as Error).message)
+      }
+    }
+  }
 
   useEffect(() => {
     request<Chat>('ask')
@@ -50,15 +176,16 @@ export default function AskScreen() {
 
   async function send(question = draft) {
     const text = question.trim()
-    if (!text || pending || !chat) return
-    if (chat.used >= chat.limit) return setError('Daily limit reached. Come back tomorrow.')
+    if (!text || pending || !chat || voice !== 'idle') return
+    if (!remaining) return setError('Daily limit reached. Come back tomorrow.')
+    stopVoice()
     setError('')
     setDraft('')
     setPending(true)
     const mine: Message = { role: 'user', content: text, createdAt: new Date().toISOString() }
     setChat({ ...chat, messages: [...chat.messages, mine] })
     try {
-      const reply = await request<{ answer: string; used: number }>('ask', 'POST', {
+      const reply = await request<{ answer: string; used: number; date: string }>('ask', 'POST', {
         question: text,
       })
       setChat(
@@ -66,6 +193,7 @@ export default function AskScreen() {
           c && {
             ...c,
             used: reply.used,
+            date: reply.date,
             messages: [
               ...c.messages,
               { role: 'assistant', content: reply.answer, createdAt: new Date().toISOString() },
@@ -82,6 +210,7 @@ export default function AskScreen() {
   }
 
   async function newChat() {
+    stopVoice()
     setError('')
     setPending(true)
     try {
@@ -116,7 +245,7 @@ export default function AskScreen() {
             <Text style={[styles.title, { color: colors.foreground }]}>Ask Valam</Text>
             <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
               {chat
-                ? `${Math.max(0, chat.limit - chat.used)} of ${chat.limit} questions left today`
+                ? `${remaining} of ${chat.limit} questions left today`
                 : 'Your personal finance assistant'}
             </Text>
           </View>
@@ -161,6 +290,25 @@ export default function AskScreen() {
               >
                 {m.content}
               </Text>
+              {m.role === 'assistant' && user.settings.voice && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={speaking === i ? 'Stop audio' : 'Read aloud'}
+                  style={styles.play}
+                  disabled={voice !== 'idle'}
+                  hitSlop={6}
+                  onPress={() => speak(m.content, i)}
+                >
+                  {speaking === i ? (
+                    <Square size={16} color={colors.primary} />
+                  ) : (
+                    <Volume2 size={17} color={colors.primary} />
+                  )}
+                  <Text style={{ color: colors.primary, fontSize: 13 }}>
+                    {speaking === i ? 'Stop' : 'Read aloud'}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           ))}
           {pending && (
@@ -172,25 +320,63 @@ export default function AskScreen() {
           {!!error && <Text style={{ color: '#b3261e', marginTop: 6 }}>{error}</Text>}
         </ScrollView>
         <View style={{ paddingHorizontal: 14, paddingBottom: dockSpace, gap: 8 }}>
+          {!user.settings.voice && (
+            <Pressable onPress={() => tools('Profile')}>
+              <Text style={{ color: colors.primary }}>Enable voice in Profile</Text>
+            </Pressable>
+          )}
           <View style={[styles.composer, { backgroundColor: colors.muted }]}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              placeholder="Ask about your money"
-              placeholderTextColor={colors.mutedForeground}
-              maxLength={500}
-              style={[styles.input, { color: colors.foreground }]}
-              multiline
-            />
+            {voice === 'idle' ? (
+              <TextInput
+                value={draft}
+                onChangeText={setDraft}
+                placeholder="Ask about your money"
+                placeholderTextColor={colors.mutedForeground}
+                maxLength={500}
+                style={[styles.input, { color: colors.foreground }]}
+                multiline
+                editable={!pending}
+              />
+            ) : (
+              <View style={[styles.play, { flex: 1, margin: 10 }]}>
+                {voice === 'listening' ? (
+                  <Pressable accessibilityLabel="Cancel recording" hitSlop={10} onPress={stopVoice}>
+                    <X size={20} color={colors.foreground} />
+                  </Pressable>
+                ) : (
+                  <ActivityIndicator color={colors.primary} />
+                )}
+                <Text style={{ color: colors.foreground }}>
+                  {voice === 'listening'
+                    ? 'Listening…'
+                    : voice === 'starting'
+                      ? 'Starting…'
+                      : 'Transcribing…'}
+                </Text>
+              </View>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={voice === 'listening' ? 'Finish dictation' : 'Dictate a question'}
+              style={styles.send}
+              disabled={pending || (voice !== 'idle' && voice !== 'listening')}
+              onPress={voice === 'listening' ? finish : listen}
+            >
+              {voice === 'listening' ? (
+                <Square color="#b3261e" fill="#b3261e" size={19} />
+              ) : (
+                <Mic color={colors.foreground} size={22} />
+              )}
+            </Pressable>
             <Pressable
               accessibilityLabel="Send"
-              disabled={pending || !draft.trim() || !chat}
+              disabled={pending || !draft.trim() || !chat || voice !== 'idle'}
               onPress={() => send()}
               style={[
                 styles.send,
                 {
                   backgroundColor: colors.primary,
-                  opacity: pending || !draft.trim() ? 0.4 : 1,
+                  opacity: pending || !draft.trim() || voice !== 'idle' ? 0.4 : 1,
                 },
               ]}
             >
@@ -204,6 +390,7 @@ export default function AskScreen() {
 }
 
 const styles = StyleSheet.create({
+  play: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

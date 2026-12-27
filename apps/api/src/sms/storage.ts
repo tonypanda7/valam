@@ -5,7 +5,7 @@ import { banks, entries, rules, pendingAlerts } from '../schema'
 import { day, lock } from '../imports'
 import { saveAlert } from './review'
 import { resolveBank } from '../bank-accounts'
-import { createTransactionHash } from './transactionHashService'
+import { paymentKey } from '../reconcile'
 
 export type Category = string
 export type CategorySource = string
@@ -73,26 +73,54 @@ export default {
             .where(eq(banks.id, bank.id))
         }
         const account = bank?.suffix ?? '0000'
-        const hash = createTransactionHash(
-          d.userId,
+        const paise = d.type === 'INCOME' ? d.amount : -d.amount
+        // Missing bank time is not an identity. Only replay of the same
+        // inbox item is safe to suppress in that case.
+        const key = paymentKey({
+          bank: bank?.name,
           account,
-          d.amount,
-          d.type,
-          d.dateTime,
-          d.description,
-        )
-        return saveAlert(tx, d.userId, d.smsId, {
-          account,
-          sourceKey: 'sms:' + hash + (d.reference ? ':' + d.reference : ''),
-          reference: d.reference,
-          smsType: d.type,
-          merchant: d.description,
-          payee: d.payee,
-          paise: d.type === 'INCOME' ? d.amount : -d.amount,
-          recordedAt: d.dateTime.toISOString(),
+          paise,
+          recordedAt: d.dateTime,
           timeSource: d.timeSource,
-          receivedAt: d.receivedAt,
         })
+        const sourceKey = key ? `sms:bank:${key}` : `sms:id:${d.smsId}`
+        if (key) {
+          // Also cover legacy SMS keys and account suffixes promoted after import.
+          const [existing] = await tx
+            .select({ id: entries.id })
+            .from(entries)
+            .where(
+              and(
+                eq(entries.memberId, d.userId),
+                eq(entries.source, 'SMS'),
+                eq(entries.account, account),
+                eq(entries.timeSource, 'bank'),
+                eq(entries.recordedAt, d.dateTime),
+                eq(entries.paise, paise),
+              ),
+            )
+            .limit(1)
+          if (existing) return 'matched' as const
+        }
+        return saveAlert(
+          tx,
+          d.userId,
+          d.smsId,
+          {
+            account,
+            sourceKey,
+            reference: d.reference,
+            smsType: d.type,
+            merchant: d.description,
+            payee: d.payee,
+            paise,
+            recordedAt: d.dateTime.toISOString(),
+            timeSource: d.timeSource,
+            receivedAt: d.receivedAt,
+          },
+          undefined,
+          d.bankName,
+        )
       })
     },
     async findFirst({ where }: { where: { id: string } }) {

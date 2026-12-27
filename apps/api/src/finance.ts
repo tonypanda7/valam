@@ -8,7 +8,7 @@ import { plans } from './schema'
 import { finish, type StatementIdentity } from './statement-pdf'
 import { bankNameFor } from './sms/banks'
 
-export async function sarvam(path: string, data?: object) {
+export async function sarvam(path: string, data?: object, timeout = 45000) {
   const key = process.env.SARVAM_API_KEY
   if (!key) fail('Set SARVAM_API_KEY on the API server to use this feature.')
   const form = data instanceof FormData
@@ -19,7 +19,7 @@ export async function sarvam(path: string, data?: object) {
       ...(form ? {} : { 'Content-Type': 'application/json' }),
     },
     body: form ? data : JSON.stringify(data),
-    signal: AbortSignal.timeout(45000),
+    signal: AbortSignal.timeout(timeout),
   }).catch(() => fail('Sarvam unavailable. Try again.'))
   if (!response.ok) fail(`Sarvam returned ${response.status}. Check API access and credits.`)
   return response.json()
@@ -285,10 +285,15 @@ export class Finance {
   async speak(@Headers('authorization') auth: string, @Body() body: unknown) {
     const { settings } = await current(auth)
     if (!settings.voice) fail('Enable voice in Profile first.')
-    const { text } = z.object({ text: z.string().max(100) }).parse(body)
+    const { text } = z.object({ text: z.string().trim().min(1).max(1200) }).parse(body)
+    const language = /[\u0b80-\u0bff]/.test(text)
+      ? 'ta-IN'
+      : /[\u0900-\u097f]/.test(text)
+        ? 'hi-IN'
+        : 'en-IN'
     const result = await sarvam('text-to-speech', {
       model: 'bulbul:v4-flash',
-      target_language_code: settings.language,
+      target_language_code: language,
       text,
     })
     return { audio: z.string().parse(result.audios[0]) }

@@ -7,6 +7,7 @@ import { bankNames, bankFromIfsc, bankNameFor } from './sms/banks'
 type Cell = { x: number; end: number; text: string }
 type Column =
   | 'date'
+  | 'time'
   | 'value'
   | 'merchant'
   | 'reference'
@@ -38,8 +39,10 @@ export function parseDate(text: string) {
 function column(label: string): Column | undefined {
   const s = label.toLowerCase().replace(/[^a-z]/g, '')
   if (/value(date|dt)/.test(s)) return 'value'
+  if (/^(txn|transaction)?time$/.test(s)) return 'time'
   if (/date|^(txn|tran|post)dt$/.test(s)) return 'date'
   if (/balance|^bal$|closingbal|runningbal/.test(s)) return 'balance'
+  if (/withdrawal.*deposit/.test(s)) return 'amount'
   if (/drcr|crdr|debitcredit|creditdebit|^type$/.test(s)) return 'direction'
   if (/withdraw|debit|^dr(amt|amount)?$/.test(s)) return 'debit'
   if (/deposit|credit|^cr(amt|amount)?$/.test(s)) return 'credit'
@@ -87,7 +90,17 @@ function readCells(cells: Cell[], layout: Layout) {
 export function finish(records: RecordLine[]) {
   const occurrences = new Map<string, number>()
   const rows = records.map((r, i) => {
-    const date = parseDate(r.date ?? '')
+    const printed = r.date?.trim().replace(/(\d)T(?=\d\d:)/, '$1 ') ?? ''
+    const day = parseDate(printed)
+    const stamp = r.time || printed.replace(datePattern, '').trim()
+    let date = day
+    if (stamp.includes(':') || r.time) {
+      const match = stamp.match(/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\s*(am|pm)?$/i)
+      if (!match || +match[1] > 23 || (match[4] && (+match[1] < 1 || +match[1] > 12)))
+        return error('Invalid payment time in statement.')
+      const hour = match[4] ? (+match[1] % 12) + (/pm/i.test(match[4]) ? 12 : 0) : +match[1]
+      if (day) date = `${day}T${String(hour).padStart(2, '0')}:${match[2]}:${match[3] ?? '00'}`
+    }
     const description = r.merchant?.replace(/\s+/g, ' ').trim() || 'Bank payment'
     let dr = money(r.debit),
       cr = money(r.credit)
@@ -114,7 +127,7 @@ export function finish(records: RecordLine[]) {
       ref ||
       'PDF-' +
         createHash('sha256')
-          .update(JSON.stringify([date, description, dr, cr, balance]))
+          .update(JSON.stringify([date, dr, cr, balance]))
           .digest('hex')
           .slice(0, 24)
     const n = (occurrences.get(key) ?? 0) + 1
@@ -135,12 +148,13 @@ export function finish(records: RecordLine[]) {
           Math.round(Number(r[3]) * 100) ===
           Math.round(Number(r[5]) * 100),
     )
-  if (rows[0]?.[0] > rows.at(-1)?.[0]! || (!reconciles(rows) && reconciles([...rows].reverse())))
+  if (
+    rows[0]?.[0].slice(0, 10) > rows.at(-1)?.[0].slice(0, 10)! ||
+    (!reconciles(rows) && reconciles([...rows].reverse()))
+  )
     rows.reverse()
   if (!reconciles(rows))
-    error(
-      'The extracted amounts do not match the PDF running balances. Check the statement or try CSV.',
-    )
+    error('The extracted amounts do not match the running balances. Check the original statement.')
   return rows
 }
 
@@ -470,7 +484,26 @@ export async function pdf(data: string, password?: string, identity?: StatementI
             records.push(r)
             continue
           }
-          if (active && r.merchant && !r.date && !r.balance && !r.debit && !r.credit) {
+          // Some Kotak narrations wrap before the Dr/Cr amount. Complete
+          // only a dated row that has not received any financial cells yet.
+          if (
+            active &&
+            !active.amount &&
+            !active.debit &&
+            !active.credit &&
+            !active.balance &&
+            !r.date &&
+            r.amount &&
+            r.balance &&
+            /\b(?:dr|cr)\b/i.test(r.amount)
+          ) {
+            active.merchant = [active.merchant, r.merchant].filter(Boolean).join(' ')
+            active.reference = (active.reference ?? '') + (r.reference ?? '')
+            active.amount = r.amount
+            active.balance = r.balance
+            continue
+          }
+          if (active && r.merchant && !r.date && !r.balance && !r.debit && !r.credit && !r.amount) {
             active.merchant = [active.merchant, r.merchant].filter(Boolean).join(' ')
             if (r.reference) active.reference = (active.reference ?? '') + r.reference
             continue

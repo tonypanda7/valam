@@ -7,7 +7,7 @@
     "web": "npm run dev",
     "apk:usb": "bash apps/mobile/scripts/usb-apk.sh",
     "install:usb": "bash apps/mobile/scripts/install-usb.sh",
-    "test": "node test/ledger.mjs",
+    "test": "node test/ledger.mjs && node test/ask.mjs",
     "check": "npm run build --prefix apps/api && npm run check --prefix apps/mobile"
   }
 }

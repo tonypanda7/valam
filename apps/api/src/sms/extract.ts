@@ -45,7 +45,9 @@ export function fields(body: string) {
     if (/\b(?:bal(?:ance)?|available funds|avl|avail)\b[. :\-]*(?:is|of)?\s*$/i.test(before))
       balance = value
     else if (
-      !/\b(?:limit|fees?|charges?|gst|tax|outstanding|due)\b[. :\-]*(?:is|of)?\s*$/i.test(before)
+      !/\b(?:limit|lmt|fees?|charges?|gst|tax|outstanding|due)\b[. :\-]*(?:is|of)?\s*$/i.test(
+        before,
+      )
     )
       amounts.push(value)
   }
@@ -70,7 +72,8 @@ export function fields(body: string) {
   ].filter((m) => !/\b(?:bank|a\/c|account|acct|card|xx+\d+)\b/i.test(m[2]))
   const party =
     candidates.find((m) => m[1].toLowerCase() === (credit ? 'from' : 'to')) ?? candidates[0]
-  const description = (labelled?.[1] ?? upi?.[1] ?? remitter?.[1] ?? party?.[2])
+  const card = text.match(/@UPI_([^;|,]+?)\s+\d{2}-\d{2}-\d{4}\b/i)
+  const description = (labelled?.[1] ?? upi?.[1] ?? remitter?.[1] ?? card?.[1] ?? party?.[2])
     ?.trim()
     .replace(/[.\s]+$/, '')
     .slice(0, 120)
