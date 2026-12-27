@@ -9,6 +9,8 @@ import { current, db } from './accounts'
 import { entries, batches, evidence, rules, banks, members } from './schema'
 import { pdf } from './statement-pdf'
 import { comparePayment } from './reconcile'
+import { resolveBank } from './bank-accounts'
+import { payeeNames } from './payee'
 
 export function day(d = new Date()) {
   return new Date(+d + 19800000).toISOString().slice(0, 10)
@@ -127,6 +129,7 @@ export async function normalize(
       account,
       reference,
       merchant,
+      payee: undefined as string | undefined,
       narration: undefined as string | undefined,
       paise,
       category,
@@ -148,10 +151,10 @@ export class Imports {
     const { suffix, name } = z
       .object({ suffix: z.string().regex(/^\d{4}$/), name: z.string().trim().min(1).max(60) })
       .parse(body)
-    await db
-      .insert(banks)
-      .values({ memberId, name, suffix })
-      .onConflictDoUpdate({ target: [banks.memberId, banks.suffix], set: { name } })
+    await db.transaction(async (tx) => {
+      await lock(tx, memberId)
+      await resolveBank(tx, memberId, name, suffix)
+    })
     return { ok: true }
   }
   @Post('remove')
@@ -235,17 +238,24 @@ export class Imports {
     const { account, kind, confirm, choices } = input
     let records: Records
     let engine: string | undefined
+    let scanned = false
     let preview: string | undefined
     if (input.preview) {
-      if (!confirm || kind !== 'PDF') fail('Invalid preview.')
+      if (!confirm) fail('Invalid preview.')
       try {
         const saved = unseal<{
+          kind: string
           memberId: string
           account: string
           expires: number
           records: Records
         }>(input.preview)
-        if (saved.memberId !== memberId || saved.account !== account || saved.expires < Date.now())
+        if (
+          saved.memberId !== memberId ||
+          saved.account !== account ||
+          saved.kind !== kind ||
+          saved.expires < Date.now()
+        )
           fail('Expired preview.')
         records = saved.records.map((r) => ({ ...r, recordedAt: new Date(r.recordedAt) }))
       } catch {
@@ -253,16 +263,35 @@ export class Imports {
       }
     } else if (kind === 'PDF' && settings.documents && !input.local) {
       if (confirm) fail('Review the Sarvam preview before confirming.')
-      const { readStatement, labelStatement } = await import('./statement-ai.js')
+      const { readStatement } = await import('./statement-ai.js')
       const result = await readStatement(input.data, input.password)
       records = await normalize(input, result.rows)
       engine = 'Local PDF extraction'
-      if (result.usedAI) {
-        const labelled = await labelStatement(records)
-        engine = `Sarvam Document AI fallback · Sarvam 105B labelled ${labelled}/${records.length}`
-      }
-      preview = seal(JSON.stringify({ memberId, account, expires: Date.now() + 3600000, records }))
+      scanned = result.usedAI
     } else records = await normalize(input)
+    if (!input.preview) {
+      const [bank] = await db
+        .select()
+        .from(banks)
+        .where(and(eq(banks.memberId, memberId), eq(banks.suffix, account)))
+      const allowAI = settings.documents && !input.local
+      const names = await payeeNames(
+        records.map((r) => r.merchant),
+        allowAI,
+      )
+      records.forEach((row, i) => {
+        row.payee = names[i] ?? bank?.name ?? `Bank ••${account}`
+      })
+      if (scanned) {
+        const { labelStatement } = await import('./statement-ai.js')
+        const labelled = await labelStatement(records.filter((_, i) => names[i]))
+        engine = `Sarvam Document AI fallback · Sarvam 105B categorized ${labelled}/${records.length}`
+      }
+      if (!confirm && allowAI)
+        preview = seal(
+          JSON.stringify({ memberId, account, kind, expires: Date.now() + 3600000, records }),
+        )
+    }
     return db.transaction(async (tx) => {
       await lock(tx, memberId)
       const old = await tx
@@ -332,7 +361,17 @@ export class Imports {
         if (match) used.add(match.id)
         return { ...row, match: match?.id, candidates }
       })
-      if (!confirm) return { rows, engine, preview }
+      if (!confirm)
+        return {
+          rows: rows.map((r) => ({
+            ...r,
+            merchant: r.payee ?? r.merchant,
+            narration: r.merchant,
+            candidates: r.candidates.map((c) => ({ ...c, merchant: c.payee ?? c.merchant })),
+          })),
+          engine,
+          preview,
+        }
       const last = day(records.at(-1)!.recordedAt),
         balance = records.at(-1)!.balance
       const added = rows.length - used.size

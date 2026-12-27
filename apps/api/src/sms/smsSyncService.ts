@@ -1,6 +1,7 @@
 import prisma from './storage'
 import { concurrentSarvamCall } from './sarvamService'
-import { createTransactionHash } from './transactionHashService'
+import { bankFromSender } from './banks'
+import { payeeNames } from '../payee'
 import { io } from './events'
 import { classifyTransaction } from './classificationServices'
 import { bankReference } from '../reconcile'
@@ -21,55 +22,6 @@ export interface SmsSyncResult {
   failed: number
   pending: number
   errors: string[]
-}
-
-// Common DLT sender-ID codes -> full bank name. Sender IDs look like "AD-HDFCBK" or "VM-ICICIB":
-// a 2-letter carrier prefix, a dash, then a bank code (sometimes with a trailing "-S"/"-T").
-const SENDER_BANK_MAP: Record<string, string> = {
-  AXISBK: 'Axis Bank',
-  AXIS: 'Axis Bank',
-  CANBNK: 'Canara Bank',
-  CANARA: 'Canara Bank',
-  Canara: 'Canara Bank',
-  'CANARA BANK': 'Canara Bank',
-  INDBNK: 'Indian Bank',
-  HDFCBK: 'HDFC Bank',
-  HDFC: 'HDFC Bank',
-  ICICIB: 'ICICI Bank',
-  ICICI: 'ICICI Bank',
-  SBIN: 'State Bank of India',
-  SBI: 'State Bank of India',
-  SBIBNK: 'State Bank of India',
-  SBIINB: 'State Bank of India',
-  KOTAK: 'Kotak Mahindra Bank',
-  KOTAKB: 'Kotak Mahindra Bank',
-  PAYTM: 'Paytm Payments Bank',
-}
-
-// ── Normalization helpers ──────────────────────────────────────────────────
-// Canonical bank name map — all known variations → single canonical form
-const CANONICAL_BANK_NAMES: Record<string, string> = {
-  'canara bank': 'Canara Bank',
-  'axis bank': 'Axis Bank',
-  'indian bank': 'Indian Bank',
-  'hdfc bank': 'HDFC Bank',
-  hdfc: 'HDFC Bank',
-  'icici bank': 'ICICI Bank',
-  icici: 'ICICI Bank',
-  sbi: 'State Bank of India',
-  'state bank of india': 'State Bank of India',
-}
-/** Normalize bankName to a canonical form. Case-insensitive, trimmed. */
-const normalizeBankName = (raw: string): string => {
-  const lower = raw.trim().toLowerCase()
-  return CANONICAL_BANK_NAMES[lower] ?? raw.trim()
-}
-export const extractBankFromSender = (sender: string): string => {
-  const core = sender
-    .replace(/^[A-Z]{2}-/i, '')
-    .replace(/-[A-Z]$/i, '')
-    .toUpperCase()
-  return SENDER_BANK_MAP[core] ?? 'Unknown Bank'
 }
 
 export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
@@ -105,7 +57,10 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
     const processed = await concurrentSarvamCall(
       newSms.map((m) => ({ id: m.smsId, body: m.smsBody, sender: m.sender })),
       async (parsed) => {
+        const names = await payeeNames([...parsed.values()].map((r) => r?.description ?? ''))
+        let index = 0
         for (const [smsId, transaction] of parsed) {
+          const payee = names[index++]
           if (!transaction) {
             result.skipped++
             console.log(`[SmsSync] SMS ${smsId} not identified as a transaction`)
@@ -115,46 +70,20 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
             const sms = newSms.find((m) => m.smsId === smsId)!
             const deviceDate = new Date(sms.timeStamp)
             const { recordedAt: finalDate, timeSource } = postingTime(sms.smsBody, deviceDate)
-            const rawBankName = extractBankFromSender(sms.sender)
-
-            let bankAcc = null
-            const bankName = normalizeBankName(rawBankName)
+            const bankName = bankFromSender(sms.sender)!
             const accountNumber = transaction.accountNumber?.replace(/\D/g, '').slice(-4) || '0000'
-            if (accountNumber !== '0000') {
-              bankAcc = await prisma.bankAccount.findFirst({
-                where: { userId, bankName, accountNumber },
-              })
-            }
-            if (bankAcc) {
-              // Yes then use that
-              bankAcc = await prisma.bankAccount.update({
-                where: { id: bankAcc.id },
-                data: {
-                  ...(transaction.balance != null && { balance: transaction.balance }),
-                  lastSyncedAt: new Date(),
-                },
-              })
-            } else if (accountNumber !== '0000') {
-              // Same bank does not imply same account. Unknown suffixes need review.
-              bankAcc = await prisma.bankAccount.create({
-                data: {
-                  userId,
-                  accountNumber,
-                  bankName,
-                  accountType: 'SAVINGS',
-                  balance: transaction.balance ?? 0,
-                },
-              })
-            }
             const savedTransaction = await prisma.transaction.create({
               data: {
                 userId,
-                bankAccountId: bankAcc?.id,
+                bankName,
+                accountNumber,
+                balance: transaction.balance,
                 smsId,
                 reference: bankReference(sms.smsBody),
                 type: transaction.type,
                 amount: transaction.amount,
                 description: transaction.description,
+                payee: payee ?? bankName,
                 dateTime: finalDate,
                 receivedAt: deviceDate.toISOString(),
                 timeSource,
@@ -162,14 +91,6 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                 categorySource: 'AI',
                 needsReview: true,
                 source: 'SMS',
-                transactionHash: createTransactionHash(
-                  userId,
-                  bankAcc?.suffix ?? accountNumber,
-                  transaction.amount,
-                  transaction.type,
-                  finalDate,
-                  transaction.description,
-                ),
               },
             })
             if (savedTransaction === 'pending') {
@@ -181,12 +102,15 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
               continue
             }
 
-            // Classify async — don't block the loop
-            classifications.push(
-              classifyTransaction(userId, savedTransaction.id, savedTransaction.description).catch(
-                () => console.warn('[SmsSync] Classification failed'),
-              ),
-            )
+            // A bank fallback is not a merchant to classify or remember.
+            if (payee)
+              classifications.push(
+                classifyTransaction(
+                  userId,
+                  savedTransaction.id,
+                  savedTransaction.description,
+                ).catch(() => console.warn('[SmsSync] Classification failed')),
+              )
 
             io.to(userId).emit('new_transaction', { transaction: savedTransaction })
             result.success++

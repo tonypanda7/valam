@@ -3,6 +3,7 @@ import { db } from '../accounts'
 import { fail, lock, type Tx } from '../imports'
 import { entries, pendingAlerts } from '../schema'
 import { comparePayment } from '../reconcile'
+import { bankNameFor } from './banks'
 
 type Payment = typeof pendingAlerts.$inferSelect.payment
 const statements = (memberId: string) =>
@@ -15,6 +16,7 @@ export async function reviews(memberId: string) {
   return pending.map(({ id, payment }) => ({
     id,
     ...payment,
+    merchant: payment.payee ?? payment.merchant,
     candidates: rows.filter((r) =>
       comparePayment(r, { ...payment, recordedAt: new Date(payment.recordedAt) }),
     ),
@@ -87,5 +89,8 @@ export async function saveAlert(
     .onConflictDoNothing()
     .returning({ id: entries.id, description: entries.merchant })
   if (!saved) throw Object.assign(Error('Already imported'), { code: 'P2002' })
-  return saved
+  return {
+    ...saved,
+    description: row.payee && bankNameFor(row.payee) ? '' : (row.payee ?? saved.description),
+  }
 }

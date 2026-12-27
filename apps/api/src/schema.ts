@@ -51,6 +51,7 @@ export const pendingAlerts = pgTable(
       account: string
       reference: string | null
       merchant: string
+      payee?: string
       paise: number
       recordedAt: string
       timeSource?: string
@@ -85,6 +86,7 @@ export const entries = pgTable(
     }>(),
     note: text(),
     merchant: text().notNull(),
+    payee: text(),
     category: text().notNull(),
     paise: bigint({ mode: 'number' }).notNull(),
     recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),

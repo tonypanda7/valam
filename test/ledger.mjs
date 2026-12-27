@@ -12,6 +12,20 @@ const { db } = require('../apps/api/dist/accounts.js')
 const { syncSmsForUser, isSMS } = require('../apps/api/dist/sms/smsSyncService.js')
 const finance = require('../apps/api/dist/finance.js')
 const { extractSms, postingTime } = require('../apps/api/dist/sms/extract.js')
+const { payeeNames } = require('../apps/api/dist/payee.js')
+let sentNames
+finance.sarvam = async (_path, req) => {
+  sentNames = JSON.parse(req.messages[1].content)
+  return { choices: [{ message: { content: JSON.stringify({ names: ['Invented Seller', null, 'GREEN CAFE', 'NOIDA'] }) } }] }
+}
+const names = await payeeNames([
+  'UPI/P2M/123456789012/WEB', 'Axis Bank A/c XX1234', 'TN POLLACHI', 'D_KUMAR',
+  'UPI/P2M/123456789012/GREEN CAFE NOIDA/demo@upi', 'norealNOIDA', 'WEB',
+])
+assert.deepEqual(sentNames, ['WEB', 'TN POLLACHI', 'GREEN CAFE NOIDA', 'norealNOIDA'])
+assert.deepEqual(names, [undefined, undefined, undefined, 'D KUMAR', 'GREEN CAFE', undefined, undefined])
+assert.equal(extractSms('INR 500 credited to Axis Bank A/c XX1234 on 17-10-26 from DEMO FRIEND; Ref: 987654321012').description, 'DEMO FRIEND')
+assert.equal(extractSms('INR 500 credited to Axis Bank A/c XX1234 on 17-10-26. Ref: CASH DEP').description, 'Credit')
 const { bankReference } = require('../apps/api/dist/reconcile.js')
 const failed = 'Dear Customer, txn of Rs.180.00 thru A/C XX3862 on 25-12-26 at 22:54:20 to TEST PAYEE failed due to INSUFFICIENT FUNDS-Canara Bank'
 const axis = `INR 20.00 debited
@@ -22,9 +36,10 @@ Not you? SMS BLOCKUPI Cust ID to 910000000002
 Axis Bank`
 const canara = 'Dear Customer, Acct XXX862 credited with INR 250.00 on 27/11/26 from Demo Sender; UPI:100000000019; Bal INR 392.28-CanaraBank'
 assert.equal(isBankAlert('AD-CANBNK-S', failed), false)
-assert.equal(isBankAlert('AD-NEWBNK-T', axis), true)
-assert.equal(isBankAlert('AD-NEWBNK-T', 'INR 30 will be debited from A/c XX1234'), false)
-assert.equal(isBankAlert('AD-NEWBNK-T', 'INR 30 not debited from A/c XX1234'), false)
+assert.equal(isBankAlert('AD-NEWBNK-T', axis), false)
+assert.equal(isBankAlert('AD-ANGONE-S', axis), false)
+assert.equal(isBankAlert('AD-AXISBK-T', 'INR 30 will be debited from A/c XX1234'), false)
+assert.equal(isBankAlert('AD-AXISBK-T', 'INR 30 not debited from A/c XX1234'), false)
 const receipt = new Date('2026-12-27T09:00:00Z')
 assert.equal(postingTime(axis, receipt).recordedAt.toISOString(), '2026-07-19T08:34:08.000Z')
 assert.equal(postingTime(canara, receipt).timeSource, 'date')
@@ -199,7 +214,8 @@ try {
       [-240000, 180000],
     )
     if (file === branch) {
-      assert.match(preview.rows[0].merchant, /DEMO CAFE.*Food/)
+      assert.match(preview.rows[0].narration, /DEMO CAFE.*Food/)
+      assert.equal(preview.rows[0].merchant, 'DEMO CAFE')
       assert.equal(preview.rows[1].reference, '100000000002')
       assert.equal(preview.rows[1].balance, 940000)
       await call('imports', {
@@ -325,8 +341,20 @@ try {
   assert.deepEqual([payment.paise, payment.account, payment.day, payment.timeSource], [-2000, '0843', '2026-07-19', 'bank'])
   assert.deepEqual([deposit.paise, deposit.account, deposit.day, deposit.timeSource], [25000, '862', '2026-11-27', 'date'])
   assert.equal(deposit.receivedAt, receipt.toISOString())
+  await assert.rejects(call('imports/account', { suffix: '3862', name: 'ANGONE' }, tokens[1]), /400/)
+  const longer = { sender: 'AD-CANBNK-T', smsId: '153', timeStamp: +receipt,
+    smsBody: 'INR 20 debited from A/c XX3862 to Demo Cafe' }
+  assert.equal((await syncSmsForUser(second, [longer])).success, 1)
+  const upgraded = await call('ledger', undefined, tokens[1])
+  assert.equal(upgraded.rows.find(r => r.smsId === '152').account, '3862')
+  assert.equal(upgraded.rows.find(r => r.smsId === '153').account, '3862')
+  assert(!upgraded.accounts.some(a => a.suffix === '862'))
+  assert.equal(upgraded.accounts.find(a => a.suffix === '3862').balance, 39228)
+  await syncSmsForUser(second, [{ ...longer, smsId: '154', sender:'AD-AXISBK-S', smsBody:'INR 21 debited from A/c X862' }])
+  const separate = await call('ledger', undefined, tokens[1])
+  assert.equal(separate.accounts.find(a => a.suffix === '862').name, 'Axis Bank')
   // The broker's payout notification and the bank's NEFT advice describe one credit.
-  const payout = 'Amount of Rs 24.45 transferred to your Bank A/C no. ending with 3862'
+  const payout = 'Amount of Rs 24.45 transferred to your Bank A/C no. ending with 6821'
   const neft = 'Amount of INR 24.45 has been credited to XXX821 on 17/10/2026 via NEFT by Sender DEMO BROKER LTD, Remitter A/c XXXX9824, Bal INR 120.50'
   const notices = [payout, neft].map((smsBody, i) => ({
     sender: i ? 'AD-CANBNK-S' : 'AD-BROKER-S', smsId: String(160+i), smsBody, timeStamp: +receipt,
@@ -339,12 +367,17 @@ try {
   const reconciled = await call('ledger', undefined, tokens[1])
   const creditNotice = reconciled.rows.find(r => r.smsId === '161')
   assert.deepEqual([creditNotice.account, creditNotice.paise], ['4821', 2445])
-  assert(!reconciled.accounts.some(a => ['0000','9824','821','3862'].includes(a.suffix)))
+  assert(!reconciled.accounts.some(a => ['0000','9824','821','6821'].includes(a.suffix)))
   assert.equal((await syncSmsForUser(second, notices)).skipped, 2)
   // Two matching suffixes cannot safely resolve an abbreviated mask.
   await call('imports/account', { suffix: '5821', name: 'Canara Bank' }, tokens[1])
   await syncSmsForUser(second, [{ ...notices[1], smsId: '162', smsBody: neft.replace('24.45', '31.00') }])
-  assert.equal((await call('ledger', undefined, tokens[1])).rows.find(r => r.smsId === '162').account, '821')
+  assert.equal((await call('ledger', undefined, tokens[1])).rows.find(r => r.smsId === '162').account, '0000')
+  finance.sarvam = async () => { throw Error('Unavailable') }
+  await syncSmsForUser(second, [{ ...longer, smsId: '163', smsBody: 'INR 42 debited from A/c XX3862 to WEB UPI; UPI: 100000000036' }])
+  const fallback = (await call('ledger', undefined, tokens[1])).rows.find(r => r.smsId === '163')
+  assert.equal(fallback.merchant, 'Canara Bank')
+  assert.equal(fallback.narration, 'WEB')
   console.log('PASS reconciliation, isolation, linked spending, multilingual totals, plans and forecast')
 } finally {
   for (const token of tokens) await call('account', undefined, token, 'DELETE')

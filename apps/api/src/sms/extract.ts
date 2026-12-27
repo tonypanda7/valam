@@ -12,12 +12,20 @@ function ownAccount(text: string, direction: 'EXPENSE' | 'INCOME' | null) {
   for (const m of candidates) {
     const before = text.slice(0, m.index).trimEnd()
     const after = text.slice(m.index + m[0].length)
-    if (/\b(?:remitter|sender|payer|payee|beneficiary|recipient|receiver)(?:['’]s)?(?: bank)?[. :\-]*$/i.test(before)) continue
+    if (
+      /\b(?:remitter|sender|payer|payee|beneficiary|recipient|receiver)(?:['’]s)?(?: bank)?[. :\-]*$/i.test(
+        before,
+      )
+    )
+      continue
     if (direction === 'INCOME' && /\b(?:from|by)\s*(?:bank)?$/i.test(before)) continue
     if (direction === 'EXPENSE' && /\b(?:to|into)\s*(?:bank)?$/i.test(before)) continue
     const digits = m[1].slice(-4)
-    if (/\b(?:your|credited to|credited into|debited from)(?: (?:your )?bank)?$/i.test(before) ||
-      /^\s+(?:(?:has been|is|was)\s+)?(?:debited|credited|dr|cr)\b/i.test(after)) return digits
+    if (
+      /\b(?:your|credited to|credited into|debited from)(?: (?:your )?bank)?$/i.test(before) ||
+      /^\s+(?:(?:has been|is|was)\s+)?(?:debited|credited|dr|cr)\b/i.test(after)
+    )
+      return digits
     possible.add(digits)
   }
   return possible.size === 1 ? [...possible][0] : null
@@ -41,17 +49,28 @@ export function fields(body: string) {
     )
       amounts.push(value)
   }
-  const incoming = /\b(?:transferred|sent|paid|remitted) to your (?:bank )?(?:account|acct|a\/c)\b/i.test(text)
-  const debit = !incoming && /\b(?:debited|dr|withdrawn|spent|paid|sent|transferred to)\b/i.test(text)
+  const incoming =
+    /\b(?:transferred|sent|paid|remitted) to your (?:bank )?(?:account|acct|a\/c)\b/i.test(text)
+  const debit =
+    !incoming && /\b(?:debited|dr|withdrawn|spent|paid|sent|transferred to)\b/i.test(text)
   const credit = incoming || /\b(?:credited|cr|deposited|received|refunded)\b/i.test(text)
   const direction = debit === credit ? null : debit ? ('EXPENSE' as const) : ('INCOME' as const)
   const accountNumber = ownAccount(text, direction)
-  const remitter = text.match(/\b(?:NEFT|RTGS|IMPS)\s+(?:by|from)\s+(?:(?:sender|remitter)[: ]+)?([^,;|]+)/i)
-  const upi = text.match(/\bUPI\/(?:P2[AMP]\/)?\d{10,18}\/([^/;|,]+)/i)
-  const party = text.match(
-    /\b(?:to|from|at|info:)\s+(?!(?:your |a\/c|acct|account|card|INR\b|Rs\b|[x*]+\d|\d|₹))([^;|,]+?)(?=\s+(?:on |via |thru |upi\b|bal\b|avl\b|ref\b|using |for |at \d)|[;,|]|\.\s|$)/i,
+  const remitter = text.match(
+    /\b(?:NEFT|RTGS|IMPS)\s+(?:by|from)\s+(?:(?:sender|remitter)[: ]+)?([^,;|]+)/i,
   )
-  const description = (upi?.[1] ?? remitter?.[1] ?? party?.[1])
+  const upi = text.match(/\bUPI\/(?:P2[AMP]\/)?\d{10,18}\/([^/;|,]+)/i)
+  const labelled = text.match(
+    /\b(?:payee|merchant|beneficiary|remitter|sender)(?: name)?\s*[:=-]\s*([^;,|/]+)/i,
+  )
+  const candidates = [
+    ...text.matchAll(
+      /\b(to|from|at|info:)\s+(?!(?:your |a\/c|acct|account|card|INR\b|Rs\b|[x*]+\d|\d|₹))([^;|,]+?)(?=\s+(?:on |via |thru |upi\b|bal\b|avl\b|ref\b|using |for |at \d)|[;,|]|\.\s|$)/gi,
+    ),
+  ].filter((m) => !/\b(?:bank|a\/c|account|acct|card|xx+\d+)\b/i.test(m[2]))
+  const party =
+    candidates.find((m) => m[1].toLowerCase() === (credit ? 'from' : 'to')) ?? candidates[0]
+  const description = (upi?.[1] ?? remitter?.[1] ?? labelled?.[1] ?? party?.[2])
     ?.trim()
     .replace(/[.\s]+$/, '')
     .slice(0, 120)

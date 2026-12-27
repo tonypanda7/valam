@@ -4,6 +4,7 @@ import { Landmark, ReceiptText } from 'lucide-react-native'
 import { Entry, Goal, money, paise, Profile, request, signed, Summary } from './data'
 import { Button, Field, Item, Link, Note, T, useUI } from './ui'
 import { Choices, useTask } from './Tools'
+import { bankNames, bankNameFor } from '../../api/src/sms/banks'
 
 type Data = { data: Summary }
 function Toggle({ name, value, set }: { name: string; value: boolean; set: (v: boolean) => void }) {
@@ -168,7 +169,7 @@ export function Coverage({ data, refresh }: Data & Refresh) {
           key={a.suffix}
           title={`${a.name} •• ${a.suffix}`}
           action={() => {
-            set(a.name)
+            set(bankNameFor(a.name) ?? '')
             change(a.suffix)
           }}
           value={a.balance === null ? '—' : signed(a.balance)}
@@ -180,7 +181,13 @@ export function Coverage({ data, refresh }: Data & Refresh) {
         />
       ))}
       <View style={{ height: 18 }} />
-      <Field label="Account name" value={name} onChangeText={set} />
+      <Field label="Search bank name" value={name} onChangeText={set} />
+      {name !== bankNameFor(name) && bankNames
+        .filter(bank => bank.toLowerCase().includes(name.trim().toLowerCase()) || bank === bankNameFor(name))
+        .slice(0, 5)
+        .map(bank => <Link key={bank} label={bank} action={() => set(bank)} />)}
+      {!!name && !bankNameFor(name) && !bankNames.some(bank => bank.toLowerCase().includes(name.trim().toLowerCase())) &&
+        <T style={s.sub}>Bank not in the supported list.</T>}
       <Field
         label="Last four digits"
         maxLength={4}
@@ -191,7 +198,7 @@ export function Coverage({ data, refresh }: Data & Refresh) {
       <Note value={error} />
       <Button
         label="Add or rename account"
-        disabled={pending}
+        disabled={pending || !bankNameFor(name) || !/^\d{4}$/.test(suffix)}
         action={() =>
           run(async () => {
             await request('imports/account', 'POST', { name, suffix })

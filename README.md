@@ -41,6 +41,8 @@ Android checks up to 2,000 inbox messages over 90 days before sending matching a
 
 The browser and iOS accept pasted alerts with the sender ID in brackets, one per line, e.g. `[AD-HDFCBK-S] INR 600.00 debited`.
 
+`apps/api/src/sms/banks.ts` is the common list for sender IDs and manual bank selection. Unknown senders are skipped before extraction. A shorter mask such as X862 resolves to XX3862 only within the same bank; existing transactions follow the longer mask. Conflicting four-digit endings stay separate.
+
 Across SMS and statements, a unique bank reference, known matching account, signed amount and posting dates within seven Indian calendar days allow automatic linking. Otherwise, same-amount candidates within three days go to review in the statement preview or **Sync SMS**. Unknown account suffixes require review. Unresolved incoming alerts stay outside totals. Names and exact timestamps are not matching keys.
 
 ## Optional integrations
@@ -49,7 +51,9 @@ Copy `apps/api/.env.example` to `apps/api/.env`, fill server-only values and res
 
 Set `SARVAM_API_KEY` and enable individual services in **Profile**: Sarvam 105B for question filters, Saaras v4 and Bulbul v4 Flash for speech. Voice input populates a draft for review. Email recovery requires `SMTP_URL` and `MAIL_FROM`. No live bank connection.
 
-In **Import → PDF**, Valam parses the text layer first. Enable **Sarvam fallback** to send unsupported layouts and scans to Document AI and label their rows with 105B. Passwords stay on the Valam server and failed reconciliation cannot be bypassed by the model. CSV and successfully parsed PDFs stay local. Confirm the encrypted preview within an hour.
+In **Import → PDF**, Valam parses the text layer first. Enable **Sarvam fallback** to send unsupported layouts and scans to Document AI. Passwords stay on the Valam server and failed reconciliation cannot be bypassed by the model. CSV files and successfully parsed PDFs stay local; when document sharing is enabled, unclear name fragments can still go to Sarvam. Confirm the encrypted preview within an hour.
+
+Valam extracts the payee separately from the financial fields. Clear names stay as printed. Only uncertain name fragments, stripped of payment details, are sent to Sarvam 105B for name cleanup. Names absent from the fragment are rejected; unresolved entries display the bank name. The original description is preserved separately from the display label and the label does not participate in duplicate detection.
 
 With dev running, `npm test` creates and deletes isolated synthetic users. It checks concurrent reimports, ambiguous matches, authorization, reimbursements, three-language queries, planning, forecasts and source deletion.
 

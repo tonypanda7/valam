@@ -452,11 +452,12 @@ export function Statement({
           <T style={[s.sub, { marginBottom: 16 }]}>
             {kind === 'PDF'
               ? profile.settings.documents
-                ? 'Valam reads the PDF locally first. For scans or unsupported layouts, Sarvam Document AI extracts the rows and 105B labels them.'
+                ? 'Valam reads the PDF locally first. Sarvam checks unclear names and reads scans or unsupported layouts.'
                 : 'Local text extraction is active. Enable Sarvam to read scanned statements and label transactions.'
-              : 'Oldest first: Date, Description, Reference, Debit, Credit, Balance. Use YYYY-MM-DD.'}
+              : 'Oldest first: Date, Description, Reference, Debit, Credit, Balance. Use YYYY-MM-DD. ' +
+                (profile.settings.documents ? 'Sarvam checks unclear names.' : '')}
           </T>
-          {kind === 'PDF' && (
+          {(kind === 'PDF' || kind === 'CSV') && (
             <View style={[s.between, { marginBottom: 16 }]}>
               <T style={s.bold}>Sarvam fallback</T>
               <Switch disabled={pending} value={profile.settings.documents} onValueChange={documents => run(async () => {

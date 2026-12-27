@@ -29,7 +29,8 @@ export class Sms {
       .object({ id: z.uuid(), choice: z.union([z.uuid(), z.literal('new')]) })
       .parse(body)
     const saved = await resolveAlert(id, alert.id, alert.choice)
-    if (typeof saved !== 'string') await classifyTransaction(id, saved.id, saved.description)
+    if (typeof saved !== 'string' && saved.description)
+      await classifyTransaction(id, saved.id, saved.description)
     return { ok: true }
   }
   @Get('status')

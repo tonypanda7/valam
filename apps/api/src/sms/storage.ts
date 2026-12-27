@@ -4,6 +4,8 @@ import { db } from '../accounts'
 import { banks, entries, rules, pendingAlerts } from '../schema'
 import { day, lock } from '../imports'
 import { saveAlert } from './review'
+import { resolveBank } from '../bank-accounts'
+import { createTransactionHash } from './transactionHashService'
 
 export type Category = string
 export type CategorySource = string
@@ -14,21 +16,18 @@ type SMS = {
   smsId: string
   reference: string | null
   userId: string
-  bankAccountId?: string
+  bankName: string
+  accountNumber: string
+  balance: number | null
   source: 'SMS'
   amount: number
   type: string
   description: string
+  payee: string
   dateTime: Date
   timeSource: string
   receivedAt: string
-  transactionHash: string
 } & Classification
-const suffix = (n: string) => n.slice(-4)
-const account = (b: typeof banks.$inferSelect) => ({
-  ...b,
-  accountNumber: b.suffix,
-})
 const history = (k: Key) => and(eq(rules.memberId, k.userId), eq(rules.merchant, k.identifier))
 function fields({ category, ...classification }: Classification) {
   return { category, classification }
@@ -59,98 +58,36 @@ export default {
         )
     },
   },
-  bankAccount: {
-    async findFirst({
-      where,
-    }: {
-      where: { userId: string; bankName: string; accountNumber?: string }
-    }) {
-      const digits = where.accountNumber && suffix(where.accountNumber)
-      const rows = await db
-        .select()
-        .from(banks)
-        .where(
-          and(
-            eq(banks.memberId, where.userId),
-            eq(banks.name, where.bankName),
-            digits ? sql`right(${banks.suffix}, ${digits.length}) = ${digits}` : undefined,
-          ),
-        )
-      // A partial mask may identify an existing account, but is never
-      // zero-padded and must not choose between two possible full numbers.
-      const full = rows.filter(b => b.suffix.length === 4)
-      const row = full.length === 1 ? full[0] : rows.find(b => b.suffix === digits)
-      return row ? account(row) : null
-    },
-    async create({
-      data,
-    }: {
-      data: {
-        userId: string
-        bankName: string
-        accountNumber: string
-        accountType: string
-        balance: number
-      }
-    }) {
-      const [row] = await db
-        .insert(banks)
-        .values({
-          memberId: data.userId,
-          name: data.bankName,
-          suffix: suffix(data.accountNumber),
-          balance: data.balance,
-          asOf: day(),
-        })
-        .onConflictDoUpdate({
-          target: [banks.memberId, banks.suffix],
-          set: { name: data.bankName },
-          setWhere: sql`${banks.name} in ('Bank', 'Unknown Bank') or ${banks.name} = ${data.bankName}`,
-        })
-        .returning()
-      if (!row) throw Error('Account suffix belongs to another bank')
-      return account(row)
-    },
-    async update({
-      where,
-      data,
-    }: {
-      where: { id: string }
-      data: { balance?: number; lastSyncedAt: Date; accountNumber?: string }
-    }) {
-      // A timestamp-only sync has no corresponding bank fields in Valam.
-      if (data.balance == null && !data.accountNumber) {
-        const [row] = await db.select().from(banks).where(eq(banks.id, where.id))
-        return account(row)
-      }
-      const [row] = await db
-        .update(banks)
-        .set({
-          balance: data.balance,
-          asOf: data.balance != null ? day(data.lastSyncedAt) : undefined,
-          suffix: data.accountNumber ? suffix(data.accountNumber) : undefined,
-        })
-        .where(eq(banks.id, where.id))
-        .returning()
-      return account(row)
-    },
-  },
   transaction: {
     async create({ data: d }: { data: SMS }) {
-      const [bank] = d.bankAccountId ? await db
-        .select()
-        .from(banks)
-        .where(and(eq(banks.id, d.bankAccountId), eq(banks.memberId, d.userId)))
-        : []
-      if (d.bankAccountId && !bank) throw Error('Account unavailable')
       return db.transaction(async (tx) => {
         await lock(tx, d.userId)
+        const bank =
+          d.accountNumber === '0000'
+            ? null
+            : await resolveBank(tx, d.userId, d.bankName, d.accountNumber)
+        if (bank && d.balance != null && (!bank.asOf || bank.asOf <= day(d.dateTime))) {
+          await tx
+            .update(banks)
+            .set({ balance: d.balance, asOf: day(d.dateTime) })
+            .where(eq(banks.id, bank.id))
+        }
+        const account = bank?.suffix ?? '0000'
+        const hash = createTransactionHash(
+          d.userId,
+          account,
+          d.amount,
+          d.type,
+          d.dateTime,
+          d.description,
+        )
         return saveAlert(tx, d.userId, d.smsId, {
-          account: bank?.suffix ?? '0000',
-          sourceKey: 'sms:' + d.transactionHash + (d.reference ? ':' + d.reference : ''),
+          account,
+          sourceKey: 'sms:' + hash + (d.reference ? ':' + d.reference : ''),
           reference: d.reference,
           smsType: d.type,
           merchant: d.description,
+          payee: d.payee,
           paise: d.type === 'INCOME' ? d.amount : -d.amount,
           recordedAt: d.dateTime.toISOString(),
           timeSource: d.timeSource,
