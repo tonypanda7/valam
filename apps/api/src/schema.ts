@@ -53,6 +53,8 @@ export const pendingAlerts = pgTable(
       merchant: string
       paise: number
       recordedAt: string
+      timeSource?: string
+      receivedAt?: string
       smsType: string
       sourceKey: string
     }>(),
@@ -72,6 +74,8 @@ export const entries = pgTable(
     account: text(),
     reference: text(),
     smsId: text('sms_id'),
+    timeSource: text('time_source'),
+    receivedAt: text('received_at'),
     smsType: text('sms_type'),
     classification: jsonb().$type<{
       categorySource?: string

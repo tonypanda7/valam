@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { current } from '../accounts'
 import { jobs } from './events'
 import { syncSmsForUser } from './smsSyncService'
-import { fail } from '../imports'
 import { resolveAlert, reviews } from './review'
 import { classifyTransaction } from './classificationServices'
 
@@ -45,7 +44,6 @@ export class Sms {
   async sync(@Headers('authorization') auth: string, @Body() body: unknown) {
     const { id } = await current(auth)
     const { messages } = input.parse(body)
-    if (!process.env.SARVAM_API_KEY) fail('Configure SARVAM_API_KEY on the Valam server.')
     const existing = jobs.get(id)
     if (existing?.running) return existing
     const status = { running: true, success: 0, skipped: 0, failed: 0 }

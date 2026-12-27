@@ -1,5 +1,6 @@
 import type { Category } from './storage'
 import { sarvam } from '../finance'
+import { fields, extractSms } from './extract'
 
 export interface ParesedTransaction {
   amount: number
@@ -207,19 +208,16 @@ function checkedResult(parsed: unknown, body: string) {
     if ('isTransaction' in parsed && parsed.isTransaction === false) return null
     throw Error('Invalid transaction result')
   }
-  const amounts = [
-    ...body.matchAll(/(?:\bINR|\bRs\.?|₹)\s*(\d+(?:,\d{2,3})*)(?:\.(\d{1,2}))?(?!\d|[.,]\d)/gi),
-  ]
-  if (
-    !Number.isSafeInteger(result.amount) ||
-    (amounts.length &&
-      !amounts.some(
-        ([, whole, fraction = '']) =>
-          Number(whole.replaceAll(',', '') + fraction.padEnd(2, '0')) === result.amount,
-      ))
-  )
+  const { amounts, balance, accountNumber, direction } = fields(body)
+  if (!Number.isSafeInteger(result.amount) || !amounts.includes(result.amount))
     throw Error('Amount does not match SMS')
-  return result
+  if (
+    direction &&
+    result.type !== direction &&
+    !(direction === 'EXPENSE' && result.type === 'TRANSFER')
+  )
+    throw Error('Direction does not match SMS')
+  return { ...result, balance, accountNumber }
 }
 
 async function callSarvam(prompt: string) {
@@ -305,14 +303,22 @@ export const concurrentSarvamCall = async (
   onchunkparsed?: (parsed: Map<string, ParesedTransaction | null>) => Promise<void>,
 ): Promise<Map<string, ParesedTransaction | null>> => {
   const results = new Map<string, ParesedTransaction | null>()
+  const unresolved: SmsInput[] = []
+  for (const message of sms) {
+    const parsed = extractSms(message.body)
+    if (parsed) results.set(message.id, parsed)
+    else unresolved.push(message)
+  }
+  if (results.size && onchunkparsed) await onchunkparsed(results)
+  if (!unresolved.length) return results
 
   const chunk_size = parseInt(process.env.LLM_CHUNK_SIZE!, 10) || 5
   const concurrency =
     parseInt(process.env.LLM_CONCURRENCY || process.env.CONCURRENCY || '2', 10) || 2
   if (chunk_size < 1 || concurrency < 1) throw Error('Invalid SMS worker settings')
   const chunk: SmsInput[][] = []
-  for (let i = 0; i < sms.length; i += chunk_size) {
-    chunk.push(sms.slice(i, i + chunk_size))
+  for (let i = 0; i < unresolved.length; i += chunk_size) {
+    chunk.push(unresolved.slice(i, i + chunk_size))
   }
   let array_index = 0
   const work = async () => {

@@ -29,6 +29,8 @@ export const upiCategoryIdentifier = (upi: string): IdentifierType => {
 }
 
 export const classifyTransaction = async (userId: string, transactionId: string, description: string) => {
+  // A bare movement has no merchant evidence. Keep it in review.
+  if (/^(?:debit|credit)$/i.test(description)) return
   const identifier = extractIdentifier(description)
   const identifierType = upiCategoryIdentifier(identifier)
 

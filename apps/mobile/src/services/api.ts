@@ -41,7 +41,7 @@ function transaction(row: Entry, data: Summary) {
     reviewReason: row.classification?.reviewReason,
     source: row.source,
     dateTime: row.recordedAt,
-    hasTime: row.source !== 'Statement',
+    hasTime: row.timeSource ? row.timeSource === 'bank' : row.source !== 'Statement',
     bankAccount: { bankName: row.account ? `${bank?.name || 'Bank'} ••${row.account}` : 'Cash' },
   }
 }

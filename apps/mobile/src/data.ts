@@ -14,6 +14,8 @@ export type Profile = {
   monthlyLimit: number | null
 }
 export type Entry = {
+  timeSource?: 'bank' | 'date' | 'receipt'
+  receivedAt?: string
   narration?: string
   smsType?: string
   classification?: { categorySource: string; needsReview: boolean; reviewReason?: string }

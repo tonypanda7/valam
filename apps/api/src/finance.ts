@@ -69,7 +69,7 @@ function local(question: string, rows: Awaited<ReturnType<typeof ledger>>) {
     group: /by merchant/.test(q) ? 'merchant' : 'category',
   })
 }
-export async function extractStatement(data: string, checkAgainstPrint = false) {
+export async function extractStatement(data: string) {
   const form = new FormData()
   const fields = ['date', 'description', 'reference', 'debit', 'credit', 'balance']
   const properties = Object.fromEntries(
@@ -126,9 +126,6 @@ export async function extractStatement(data: string, checkAgainstPrint = false) 
       return finish(
         result.rows.map((row: Record<string, string | null>, i: number) => {
           for (const key of fields) {
-            // The caller replaces references and checks every numeric field and date
-            // against the text layer before accepting any of these rows.
-            if (checkAgainstPrint && key !== 'description') continue
             if (row[key] == null && ['reference', 'debit', 'credit'].includes(key)) continue
             if (typeof row[key] !== 'string' || !(annotations?.rows?.[i]?.[key]?.confidence >= 0.9))
               fail(`Check row ${i + 1}: uncertain ${key}.`)
@@ -138,7 +135,7 @@ export async function extractStatement(data: string, checkAgainstPrint = false) 
           return {
             date: row.date!,
             merchant: row.description!,
-            reference: checkAgainstPrint ? '' : (row.reference ?? ''),
+            reference: row.reference ?? '',
             debit: row.debit ?? '',
             credit: row.credit ?? '',
             balance: row.balance,

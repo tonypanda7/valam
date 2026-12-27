@@ -48,7 +48,7 @@ export function Preferences({
         set={(voice) => set({ ...settings, voice })}
       />
       <Toggle
-        name="Statement PDFs for Sarvam Document AI and 105B labels"
+        name="Sarvam fallback for unreadable statement layouts"
         value={settings.documents}
         set={(documents) => set({ ...settings, documents })}
       />

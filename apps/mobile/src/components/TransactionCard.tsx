@@ -48,7 +48,7 @@ export function payment(row: Entry, accounts: Summary['accounts']): Transaction 
     categorySource: (row.classification?.categorySource ??
       (row.source === 'Statement' ? 'STATEMENT' : 'MANUAL')) as Transaction['categorySource'],
     dateTime: row.recordedAt,
-    hasTime: row.source !== 'Statement',
+    hasTime: row.timeSource ? row.timeSource === 'bank' : row.source !== 'Statement',
     bankAccount: { bankName: row.account ? `${bank?.name || 'Bank'} ••${row.account}` : 'Cash' },
   }
 }

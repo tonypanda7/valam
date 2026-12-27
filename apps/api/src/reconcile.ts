@@ -23,8 +23,10 @@ function ref(p: Payment) {
 const istDay = (date: Date) => Math.floor((+date + 19800000) / 86400000)
 export function comparePayment(a: Payment, b: Payment) {
   if (a.paise !== b.paise) return
-  const known = a.account && b.account && a.account !== '0000' && b.account !== '0000'
-  if (known && a.account !== b.account) return
+  const leftAccount = a.account === '0000' ? '' : (a.account ?? '')
+  const rightAccount = b.account === '0000' ? '' : (b.account ?? '')
+  if (!leftAccount.endsWith(rightAccount) && !rightAccount.endsWith(leftAccount)) return
+  const known = leftAccount.length === 4 && rightAccount.length === 4
   const days = Math.abs(istDay(a.recordedAt) - istDay(b.recordedAt))
   const left = ref(a),
     right = ref(b)

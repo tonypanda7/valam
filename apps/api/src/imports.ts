@@ -256,8 +256,11 @@ export class Imports {
       const { readStatement, labelStatement } = await import('./statement-ai.js')
       const result = await readStatement(input.data, input.password)
       records = await normalize(input, result.rows)
-      const labelled = await labelStatement(records)
-      engine = `${result.engine} · Sarvam 105B labelled ${labelled}/${records.length}`
+      engine = 'Local PDF extraction'
+      if (result.usedAI) {
+        const labelled = await labelStatement(records)
+        engine = `Sarvam Document AI fallback · Sarvam 105B labelled ${labelled}/${records.length}`
+      }
       preview = seal(JSON.stringify({ memberId, account, expires: Date.now() + 3600000, records }))
     } else records = await normalize(input)
     return db.transaction(async (tx) => {
@@ -268,7 +271,7 @@ export class Imports {
         .where(
           and(
             eq(entries.memberId, memberId),
-            sql`(${entries.account}=${account} or (${entries.account}='0000' and ${entries.source}='SMS') or (${entries.account} is null and ${entries.source}='Statement' and ${entries.sourceKey} like ${account + ':%'}))`,
+            sql`(${entries.account}=${account} or (${entries.source}='SMS' and (${entries.account}='0000' or right(${account}, length(${entries.account}))=${entries.account})) or (${entries.account} is null and ${entries.source}='Statement' and ${entries.sourceKey} like ${account + ':%'}))`,
           ),
         )
       const sources = await tx.select().from(evidence).where(eq(evidence.memberId, memberId))
@@ -358,7 +361,10 @@ export class Imports {
               .values({ ...row, memberId })
               .returning({ id: entries.id })
           )[0].id
-        else if (!byId.get(entryId)?.account || byId.get(entryId)?.account === '0000')
+        else if (
+          (byId.get(entryId)?.account?.length ?? 0) < 4 ||
+          byId.get(entryId)?.account === '0000'
+        )
           await tx
             .update(entries)
             .set({ account, reference: row.reference })

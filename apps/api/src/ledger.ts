@@ -138,7 +138,7 @@ export class Ledger {
   @Post('remove-bank')
   async removeBank(@Headers('authorization') auth: string, @Body() body: unknown) {
     const { id: memberId } = await current(auth)
-    const { suffix } = z.object({ suffix: z.string().regex(/^\d{4}$/) }).parse(body)
+    const { suffix } = z.object({ suffix: z.string().regex(/^\d{2,4}$/) }).parse(body)
     return db.transaction(async (tx) => {
       await lock(tx, memberId)
       if (

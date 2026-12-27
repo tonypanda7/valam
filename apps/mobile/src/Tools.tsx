@@ -238,8 +238,8 @@ function SmsSync({ profile }: { profile: Profile }) {
   return (
     <>
       <T style={s.sub}>
-        Sync the last 90 days across supported banks. Matching alerts are sent to Valam and processed by
-        Sarvam AI. Transactions are saved automatically.
+        Sync the last 90 days. Valam reads bank alerts with rules first. Sarvam handles
+        unclear alerts and helps categorize payments.
       </T>
       {job && (
         <View style={[s.card, { marginVertical: 16 }]}>
@@ -452,13 +452,13 @@ export function Statement({
           <T style={[s.sub, { marginBottom: 16 }]}>
             {kind === 'PDF'
               ? profile.settings.documents
-                ? 'Send this PDF to Sarvam Document AI and narrations to 105B for merchant names and categories. Review before saving.'
+                ? 'Valam reads the PDF locally first. For scans or unsupported layouts, Sarvam Document AI extracts the rows and 105B labels them.'
                 : 'Local text extraction is active. Enable Sarvam to read scanned statements and label transactions.'
               : 'Oldest first: Date, Description, Reference, Debit, Credit, Balance. Use YYYY-MM-DD.'}
           </T>
           {kind === 'PDF' && (
             <View style={[s.between, { marginBottom: 16 }]}>
-              <T style={s.bold}>Sarvam Document AI + 105B</T>
+              <T style={s.bold}>Sarvam fallback</T>
               <Switch disabled={pending} value={profile.settings.documents} onValueChange={documents => run(async () => {
                 const updated = await request<Profile>('account', 'PATCH', { settings: { ...profile.settings, documents } })
                 client.setQueryData(['profile'], updated)

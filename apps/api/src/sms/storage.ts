@@ -20,12 +20,14 @@ type SMS = {
   type: string
   description: string
   dateTime: Date
+  timeSource: string
+  receivedAt: string
   transactionHash: string
 } & Classification
-const suffix = (n: string) => n.slice(-4).padStart(4, '0')
+const suffix = (n: string) => n.slice(-4)
 const account = (b: typeof banks.$inferSelect) => ({
   ...b,
-  accountNumber: b.suffix.replace(/^0+/, '') || '0',
+  accountNumber: b.suffix,
 })
 const history = (k: Key) => and(eq(rules.memberId, k.userId), eq(rules.merchant, k.identifier))
 function fields({ category, ...classification }: Classification) {
@@ -143,6 +145,8 @@ export default {
           merchant: d.description,
           paise: d.type === 'INCOME' ? d.amount : -d.amount,
           recordedAt: d.dateTime.toISOString(),
+          timeSource: d.timeSource,
+          receivedAt: d.receivedAt,
         })
       })
     },

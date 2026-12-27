@@ -4,6 +4,10 @@ import { createTransactionHash } from './transactionHashService'
 import { io } from './events'
 import { classifyTransaction } from './classificationServices'
 import { bankReference } from '../reconcile'
+import { isBankAlert as isSMS } from './filter'
+import { postingTime } from './extract'
+export { isSMS }
+export { isBankSender } from './filter'
 export interface RawSms {
   smsBody: string
   smsId: string
@@ -42,20 +46,6 @@ const SENDER_BANK_MAP: Record<string, string> = {
   PAYTM: 'Paytm Payments Bank',
 }
 
-const TELECOM_PROMO_REGEX =
-  /^(AIRTEL|AIRINF|AIRPRM|AIRTL|VODAFO|VODAF|VDFN|VIINDI|IDEA|BSNL|MTNL|RJIO|JIOSMS|JIOPRO|JIOOFR|JIOCARE|JIOINF|TATAPL|TATASK|TATADO|DISHTV|ACTFIB|HATHWY)/i
-
-const activeBanks = new Set<string>([
-  'Canara Bank',
-  'Axis Bank',
-  'Indian Bank',
-  'HDFC Bank',
-  'ICICI Bank',
-  'State Bank of India',
-  'Kotak Mahindra Bank',
-  'Paytm Payments Bank',
-])
-
 // ── Normalization helpers ──────────────────────────────────────────────────
 // Canonical bank name map — all known variations → single canonical form
 const CANONICAL_BANK_NAMES: Record<string, string> = {
@@ -74,48 +64,12 @@ const normalizeBankName = (raw: string): string => {
   const lower = raw.trim().toLowerCase()
   return CANONICAL_BANK_NAMES[lower] ?? raw.trim()
 }
-/** Normalize accountNumber: strip leading zeros, keep only digits. */
-const normalizeAccountNumber = (raw: string): string => {
-  const digits = raw.replace(/\D/g, '')
-  // Remove leading zeros: "0862" → "862", but keep at least 1 digit
-  return digits.replace(/^0+/, '') || '0'
-}
-
-export const isBankSender = (sender: string): boolean => {
-  const core = sender
-    .replace(/^[A-Z]{2}-/i, '')
-    .replace(/-[A-Z]$/i, '')
-    .toUpperCase()
-  if (TELECOM_PROMO_REGEX.test(core)) return false
-  return activeBanks.has(SENDER_BANK_MAP[core])
-}
-
 export const extractBankFromSender = (sender: string): string => {
   const core = sender
     .replace(/^[A-Z]{2}-/i, '')
     .replace(/-[A-Z]$/i, '')
     .toUpperCase()
-  for (const code of Object.keys(SENDER_BANK_MAP)) {
-    if (core.includes(code)) return SENDER_BANK_MAP[code]
-  }
-  return core || 'Unknown Bank'
-}
-// Matches transaction-related bank SMS — noise filtered first
-const TRANSACTION_BODY_REGEX =
-  /debited|credited|withdrawn|deposited|spent|transfer|rs\.|inr|a\/c|acct|xxxx|bal/i
-const NOISE_REGEX =
-  /otp|password|offer|cashback|reward|loan offer|insurance|newsletter|kyc|minimum due|due date|statement|failed/i
-
-export const isSMS = (sender: string, body: string): boolean => {
-  if (!isBankSender(sender)) {
-    return false
-  }
-
-  if (NOISE_REGEX.test(body)) {
-    return false
-  }
-
-  return TRANSACTION_BODY_REGEX.test(body)
+  return SENDER_BANK_MAP[core] ?? (core || 'Unknown Bank')
 }
 
 export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
@@ -160,22 +114,16 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
           try {
             const sms = newSms.find((m) => m.smsId === smsId)!
             const deviceDate = new Date(sms.timeStamp)
-            const extractedDate = transaction.dateTime ? new Date(transaction.dateTime) : null
-            const ONE_DAY_MS = 24 * 60 * 60 * 1000
-            const finalDate =
-              extractedDate &&
-              !isNaN(extractedDate.getTime()) &&
-              Math.abs(extractedDate.getTime() - deviceDate.getTime()) < ONE_DAY_MS
-                ? extractedDate
-                : deviceDate
-            const rawAccountNumber = transaction.accountNumber ?? '0000'
+            const { recordedAt: finalDate, timeSource } = postingTime(sms.smsBody, deviceDate)
             const rawBankName = transaction.bankName ?? extractBankFromSender(sms.sender)
 
             let bankAcc = null
             const bankName = normalizeBankName(rawBankName)
-            const accountNumber = normalizeAccountNumber(rawAccountNumber)
+            const accountNumber = transaction.accountNumber?.replace(/\D/g, '').slice(-4) || '0000'
             if (accountNumber) {
-              bankAcc = await prisma.bankAccount.findFirst({ where: { userId, bankName, accountNumber } })
+              bankAcc = await prisma.bankAccount.findFirst({
+                where: { userId, bankName, accountNumber },
+              })
             }
             if (bankAcc) {
               // Yes then use that
@@ -208,6 +156,8 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                 amount: transaction.amount,
                 description: transaction.description,
                 dateTime: finalDate,
+                receivedAt: deviceDate.toISOString(),
+                timeSource,
                 category: 'UNIDENTIFIED',
                 categorySource: 'AI',
                 needsReview: true,
@@ -233,8 +183,8 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
 
             // Classify async — don't block the loop
             classifications.push(
-              classifyTransaction(userId, savedTransaction.id, savedTransaction.description).catch(() =>
-                console.warn('[SmsSync] Classification failed'),
+              classifyTransaction(userId, savedTransaction.id, savedTransaction.description).catch(
+                () => console.warn('[SmsSync] Classification failed'),
               ),
             )
 

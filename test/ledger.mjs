@@ -11,6 +11,32 @@ process.env.DATABASE_URL = `postgres://ledger:${password}@127.0.0.1:55440/postgr
 const { db } = require('../apps/api/dist/accounts.js')
 const { syncSmsForUser, isSMS } = require('../apps/api/dist/sms/smsSyncService.js')
 const finance = require('../apps/api/dist/finance.js')
+const { extractSms, postingTime } = require('../apps/api/dist/sms/extract.js')
+const { bankReference } = require('../apps/api/dist/reconcile.js')
+const failed = 'Dear Customer, txn of Rs.180.00 thru A/C XX3862 on 25-12-26 at 22:54:20 to TEST PAYEE failed due to INSUFFICIENT FUNDS-Canara Bank'
+const axis = `INR 20.00 debited
+A/c no. XX0843
+19-07-26, 14:04:08
+UPI/P2M/100000000018/DEMO PAYEE
+Not you? SMS BLOCKUPI Cust ID to 910000000002
+Axis Bank`
+const canara = 'Dear Customer, Acct XXX862 credited with INR 250.00 on 27/11/26 from Demo Sender; UPI:100000000019; Bal INR 392.28-CanaraBank'
+assert.equal(isBankAlert('AD-CANBNK-S', failed), false)
+assert.equal(isBankAlert('AD-NEWBNK-T', axis), true)
+assert.equal(isBankAlert('AD-NEWBNK-T', 'INR 30 will be debited from A/c XX1234'), false)
+assert.equal(isBankAlert('AD-NEWBNK-T', 'INR 30 not debited from A/c XX1234'), false)
+const receipt = new Date('2026-12-27T09:00:00Z')
+assert.equal(postingTime(axis, receipt).recordedAt.toISOString(), '2026-07-19T08:34:08.000Z')
+assert.equal(postingTime(canara, receipt).timeSource, 'date')
+assert.equal(postingTime('INR 10 debited', receipt).timeSource, 'receipt')
+assert.equal(bankReference(axis), '100000000018')
+assert.equal(extractSms(axis).description, 'DEMO PAYEE')
+assert.equal(extractSms(axis).accountNumber, '0843')
+assert.equal(extractSms(canara).accountNumber, '862')
+assert.equal(extractSms(canara).amount, 25000)
+assert.equal(extractSms(canara).balance, 39228)
+assert.equal(extractSms('INR 1,33,000.45 debited').amount, 13300045)
+assert.equal(extractSms('INR 10 debited; INR 20 credited'), undefined)
 let calls = 0
 finance.sarvam = async (path, request) => {
   assert.equal(path, 'v2/chat/completions')
@@ -75,7 +101,7 @@ try {
   assert.equal(first.success, 1)
   assert.equal(first.skipped, 3)
   assert.equal((await syncSmsForUser(id, messages)).skipped, 4)
-  assert.equal(calls, 2)
+  assert.equal(calls, 1) // Only the independent merchant classification uses Sarvam.
   const statement = { account: '4821', confirm: true, kind: 'CSV', data: sample('reconciliation.csv') }
   await assert.rejects(
     call('imports', { ...statement, data: statement.data.replace('9400', '9401') }),
@@ -200,7 +226,7 @@ try {
     smsId: String(i + 1),
     sender: 'AD-CANBNK-S',
     timeStamp: Date.now(),
-    smsBody: `INR ${i + 1} debited`,
+    smsBody: `INR ${i + 1} transaction A/c XX4821`,
   }))
   const transaction = (id) => ({
     id,
@@ -212,11 +238,11 @@ try {
   finance.sarvam = async (_path, req) => {
     const prompt = req.messages[0].content
     const ids = [...prompt.matchAll(/\(id: (\d+), sender:/g)].map((m) => m[1])
-    if (ids.includes('1') || prompt.includes('SMS: INR 1 debited'))
+    if (ids.includes('1') || prompt.includes('SMS: INR 1 transaction'))
       return { choices: [{ finish_reason: 'length', message: { content: null } }] }
     const result = ids.length
       ? { results: ids.map(transaction) }
-      : transaction(prompt.match(/SMS: INR (\d+) debited/)?.[1] ?? '2')
+      : transaction(prompt.match(/SMS: INR (\d+) transaction/)?.[1] ?? '2')
     return { choices: [{ message: { content: JSON.stringify(result) } }] }
   }
   const second = (await call('account', undefined, tokens[1])).id
@@ -228,7 +254,7 @@ try {
   })
   const retry = await syncSmsForUser(second, alerts)
   assert.deepEqual([retry.success, retry.failed, retry.skipped], [1, 0, 133])
-  const largeDebit = { ...alerts[0], smsId: '135', smsBody: 'INR 10000.00 debited via UPI' }
+  const largeDebit = { ...alerts[0], smsId: '135', smsBody: 'INR 10000.00 transaction via UPI. Bal INR 100000.00' }
   let singleAmount = 10000000
   finance.sarvam = async (_path, req) => {
     const batch = req.messages[0].content.includes('SMS messages:')
@@ -260,7 +286,7 @@ try {
       return { choices: [{ message: { content: JSON.stringify(result) } }] }
     }
     return syncSmsForUser(second, [{
-      ...alerts[0], smsId: id, smsBody: `INR ${amount} debited. UPI Ref No: ${reference}`,
+      ...alerts[0], smsId: id, smsBody: `A/c XX4821 INR ${amount} debited to Cafe receipt. UPI Ref No: ${reference}`,
     }])
   }
   const upload = body => call('imports', body, tokens[1])
@@ -283,6 +309,22 @@ try {
   assert.equal(after.length, saved.length + 3)
   assert.equal(after.filter(r => r.verified && r.source === 'SMS').length, 3)
   assert.equal((await call('sms/status', undefined, tokens[1])).reviews.length, 0)
+  let extractionCalls = 0
+  finance.sarvam = async (_path, req) => {
+    if (req.messages[0].content.includes('SMS messages:') || req.messages[0].content.includes('Sender:'))
+      extractionCalls++
+    return { choices: [{ message: { content: '{"category":"OTHER","confidence":0.95}' } }] }
+  }
+  const parsed = await syncSmsForUser(second, [failed, axis, canara].map((smsBody, i) => ({
+    sender: i === 1 ? 'AD-AXISBK-S' : 'AD-CANBNK-S', smsId: String(150+i), smsBody, timeStamp: +receipt,
+  })))
+  assert.deepEqual([parsed.success, parsed.skipped, parsed.failed, extractionCalls], [2, 1, 0, 0])
+  const imported = (await call('ledger', undefined, tokens[1])).rows
+  const payment = imported.find(r => r.smsId === '151')
+  const deposit = imported.find(r => r.smsId === '152')
+  assert.deepEqual([payment.paise, payment.account, payment.day, payment.timeSource], [-2000, '0843', '2026-07-19', 'bank'])
+  assert.deepEqual([deposit.paise, deposit.account, deposit.day, deposit.timeSource], [25000, '862', '2026-11-27', 'date'])
+  assert.equal(deposit.receivedAt, receipt.toISOString())
   console.log('PASS reconciliation, isolation, linked spending, multilingual totals, plans and forecast')
 } finally {
   for (const token of tokens) await call('account', undefined, token, 'DELETE')

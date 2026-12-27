@@ -14,7 +14,7 @@ const datePattern =
 const error = (message: string): never => {
   throw new BadRequestException(message)
 }
-function parseDate(text: string) {
+export function parseDate(text: string) {
   const match = text.trim().match(datePattern)
   if (!match) return
   let [d, m, y] = match[1].split(/[ ./-]/)

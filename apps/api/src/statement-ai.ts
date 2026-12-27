@@ -2,11 +2,11 @@ import { z } from 'zod'
 import { extractStatement, sarvam } from './finance'
 import { pdf } from './statement-pdf'
 
-// When the layout is known, check every financial field against the printed text.
+// Never upload a readable statement for OCR. Passwords and reconciliation
+// failures must be resolved at the source, not bypassed by a model.
 export async function readStatement(data: string, password?: string) {
-  let printed: string[][] | undefined
   try {
-    printed = await pdf(data, password)
+    return { rows: await pdf(data, password), usedAI: false }
   } catch (err) {
     if (
       password ||
@@ -15,33 +15,7 @@ export async function readStatement(data: string, password?: string) {
     )
       throw err
   }
-  if (password && printed)
-    return { rows: printed, engine: 'Password-protected PDF · local extraction' }
-  try {
-    const rows = await extractStatement(data, !!printed)
-    if (printed) {
-      if (
-        printed.length !== rows.length ||
-        printed.some(
-          (r, i) =>
-            r[0] !== rows[i][0] ||
-            [3, 4, 5].some((k) => r[k] != null && Number(r[k]) !== Number(rows[i][k])),
-        )
-      )
-        return {
-          rows: printed,
-          engine: 'Local fallback · Document AI disagreed with the printed amounts or dates',
-        }
-      // Keep the same bank identifiers across imports, even when OCR varies.
-      rows.forEach((r, i) => {
-        r[2] = printed![i][2]
-      })
-    }
-    return { rows, engine: 'Sarvam Document AI' }
-  } catch (err) {
-    if (!printed) throw err
-    return { rows: printed, engine: 'Local fallback · Document AI unavailable or uncertain' }
-  }
+  return { rows: await extractStatement(data), usedAI: true }
 }
 
 const categories = [

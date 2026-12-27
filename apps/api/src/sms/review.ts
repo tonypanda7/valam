@@ -64,6 +64,8 @@ export async function saveAlert(
         smsId,
         smsType: row.smsType,
         recordedAt: row.recordedAt,
+        timeSource: row.timeSource,
+        receivedAt: row.receivedAt,
       })
       .where(eq(entries.id, match.id))
     return 'matched' as const

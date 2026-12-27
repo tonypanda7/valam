@@ -13,7 +13,7 @@ Development runs a dedicated PostgreSQL instance on port 55440 with data under `
 
 ## Demo
 
-1. Home → Sync SMS. On the browser paste `examples/alerts.txt` and sync. The phone reads its inbox instead. Sync uses Sarvam credits. For reconciliation demos set both example files’ transaction dates to today; the timestamp rule prefers the receipt date when dates differ by a day or more.
+1. Home → Sync SMS. On the browser paste `examples/alerts.txt` and sync. The phone reads its inbox instead. For reconciliation demos use the same dates in both example files. Bank dates and times are interpreted in IST.
 2. Import `examples/reconciliation.csv` with suffix `4821`. Confirm the possible match for Campus Cafe. One payment matches, one is recovered. Importing again adds zero. Open **Import history & coverage** for balance checks, account names and source deletion.
 3. Open **Campus Cafe** → **Edit details & link payments**, select **Friend**, confirm reimbursement. ₹2,400 paid − ₹1,800 returned = ₹600 personal spending. Linking attributes the offset to the original expense date. An incoming payment can only offset one expense; own transfers must match in full.
 4. Ask “all time spending” or “எல்லா செலவுகள்”. The fixtures are dated December 2026. Local English, Tamil and Hindi search supports common spending/income phrases, known merchants, categories and simple periods. Check the applied filters and supporting rows.
@@ -31,13 +31,13 @@ npm run install:usb
 
 This builds a debug-key-signed test APK with a bundled JS app for arm64 phones. Set `VALAM_ABI=arm64-v8a,x86_64` to include an emulator. The app uses `adb reverse` to reach the computer’s API on port 3200. USB debugging must be authorized. After reconnecting, restore the tunnel with `adb reverse tcp:3200 tcp:3200`. Set `ANDROID_SERIAL` if multiple devices are attached.
 
-To check inbox sync, open Import → SMS → **Sync bank SMS**. Grant SMS permission on the phone. Matching bank alerts are processed by Sarvam and saved automatically. Repeat the sync and verify zero new entries.
+To check inbox sync, open Import → SMS → **Sync bank SMS**. Grant SMS permission on the phone. Repeat the sync and verify zero new entries.
 
 ## Import contracts
 
 Use distinct last-four account identifiers. CSV files need chronological entries with unique references. See `examples/bank.csv` for headers. Text PDFs support date, narration, debit/credit or signed amount, and optional reference and balance columns. Up to 500 rows per import. Running balances validate transitions after the first row. The password prompt appears only for encrypted documents.
 
-Valam uses Drizzle and Sarvam 105B for SMS processing. Android checks up to 2,000 inbox messages over 90 days before sending matching alerts. No account suffix, reference or date is required. The server checks sender/content again and deduplicates by SMS ID and transaction hash. All extraction, single-message retries and classification use Sarvam only.
+Android checks up to 2,000 inbox messages over 90 days before sending matching alerts. The server checks sender/content again and deduplicates by SMS ID and transaction hash. Common field rules extract movements, integer paise, balances, visible account digits, parties, references and timestamps. Failed or scheduled payments are excluded. Only unresolved alerts go to Sarvam 105B for extraction, with source amount and direction checks before storage. Merchant categorization is separate and can use Sarvam. Receipt timestamps are stored separately; an absent bank time is not displayed as a known transaction time.
 
 The browser and iOS accept pasted alerts with the sender ID in brackets, one per line, e.g. `[AD-HDFCBK-S] INR 600.00 debited`.
 
@@ -49,7 +49,7 @@ Copy `apps/api/.env.example` to `apps/api/.env`, fill server-only values and res
 
 Set `SARVAM_API_KEY` and enable individual services in **Profile**: Sarvam 105B for question filters, Saaras v4 and Bulbul v4 Flash for speech. Voice input populates a draft for review. Email recovery requires `SMTP_URL` and `MAIL_FROM`. No live bank connection.
 
-In **Import → PDF**, enable **Sarvam Document AI + 105B** to send the selected PDF for extraction and its narrations for merchant and category labels. When available, text-layer dates, amounts, balances and references cross-check the result. Password-protected text PDFs use local extraction and send only narrations and direction for labelling. The preview identifies fallback extraction and label coverage. Confirm within one hour to save the same encrypted preview without repeating model calls. With sharing off, text PDFs and CSV are parsed by the Valam server.
+In **Import → PDF**, Valam parses the text layer first. Enable **Sarvam fallback** to send unsupported layouts and scans to Document AI and label their rows with 105B. Passwords stay on the Valam server and failed reconciliation cannot be bypassed by the model. CSV and successfully parsed PDFs stay local. Confirm the encrypted preview within an hour.
 
 With dev running, `npm test` creates and deletes isolated synthetic users. It checks concurrent reimports, ambiguous matches, authorization, reimbursements, three-language queries, planning, forecasts and source deletion.
 
