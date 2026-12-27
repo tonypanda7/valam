@@ -99,7 +99,7 @@ export function Rows({ rows, open }: { rows: Entry[]; open?: (row: Entry) => voi
           key={r.id || r.reference}
           icon={r.source === 'Cash' ? Wallet : Landmark}
           title={r.merchant}
-          hint={`${r.day || r.recordedAt.slice(0, 10)} · ${r.source}${r.verified ? ' ✓' : ''} · ${r.category}${r.pairs?.length ? ' · Linked' : ''}`}
+          hint={`${r.day || paymentDate(r)} · ${r.source}${r.verified ? ' ✓' : ''} · ${r.category}${r.note ? ` · ${r.note}` : ''}${r.pairs?.length ? ' · Linked' : ''}`}
           value={(r.paise > 0 ? '+' : '−') + money(r.paise)}
           action={open ? () => open(r) : undefined}
         />

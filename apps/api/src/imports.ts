@@ -11,6 +11,7 @@ import { pdf } from './statement-pdf'
 import { comparePayment } from './reconcile'
 import { resolveBank } from './bank-accounts'
 import { payeeNames } from './payee'
+import { noteCategory, statementDetails } from './statement-details'
 
 export function day(d = new Date()) {
   return new Date(+d + 19800000).toISOString().slice(0, 10)
@@ -109,32 +110,36 @@ export async function normalize(
     previous = balance
     last = when
     seen.add(sourceKey)
-    const merchant = z.string().trim().min(1).max(120).parse(name)
+    const merchant = z.string().trim().min(1).max(2000).parse(name)
+    const { note, time, party } = statementDetails(merchant, when)
     const category =
       paise > 0
         ? 'Income'
-        : /swiggy|zomato|cafe|restaurant|food/i.test(name)
-          ? 'Food'
-          : /bus|uber|ola\b|metro|rail/i.test(name)
-            ? 'Transport'
-            : /pharma|hospital/i.test(name)
-              ? 'Health'
-              : /amazon|flipkart/i.test(name)
-                ? 'Shopping'
-                : /electricity|broadband/i.test(name)
-                  ? 'Bills'
-                  : 'Other'
+        : (noteCategory(note) ??
+          (/swiggy|zomato|cafe|restaurant|food/i.test(party)
+            ? 'Food'
+            : /bus|uber|ola\b|metro|rail/i.test(party)
+              ? 'Transport'
+              : /pharma|hospital/i.test(party)
+                ? 'Health'
+                : /amazon|flipkart/i.test(party)
+                  ? 'Shopping'
+                  : /electricity|broadband/i.test(party)
+                    ? 'Bills'
+                    : 'Other'))
     return {
       sourceKey,
       account,
       reference,
       merchant,
-      payee: undefined as string | undefined,
+      payee: party,
+      note,
       narration: undefined as string | undefined,
       paise,
       category,
       balance,
-      recordedAt: new Date(when + 'T12:00:00+05:30'),
+      timeSource: time ? 'bank' : 'date',
+      recordedAt: new Date(`${when}T${time ?? '12:00:00'}+05:30`),
       source: 'Statement',
     }
   })
@@ -276,7 +281,7 @@ export class Imports {
         .where(and(eq(banks.memberId, memberId), eq(banks.suffix, account)))
       const allowAI = settings.documents && !input.local
       const names = await payeeNames(
-        records.map((r) => r.merchant),
+        records.map((r) => r.payee),
         allowAI,
       )
       records.forEach((row, i) => {
@@ -400,14 +405,33 @@ export class Imports {
               .values({ ...row, memberId })
               .returning({ id: entries.id })
           )[0].id
-        else if (
-          (byId.get(entryId)?.account?.length ?? 0) < 4 ||
-          byId.get(entryId)?.account === '0000'
-        )
-          await tx
-            .update(entries)
-            .set({ account, reference: row.reference })
-            .where(eq(entries.id, entryId))
+        else {
+          const prior = byId.get(entryId)!
+          const patch: Partial<typeof entries.$inferInsert> = {}
+          if ((prior.account?.length ?? 0) < 4 || prior.account === '0000')
+            Object.assign(patch, { account, reference: row.reference })
+          if (prior.source === 'SMS' && !sameKind.has(entryId)) {
+            if (!prior.note && row.note) {
+              patch.note = row.note
+              if (
+                row.paise < 0 &&
+                noteCategory(row.note) &&
+                prior.classification?.categorySource !== 'MANUAL'
+              ) {
+                patch.category = row.category
+                patch.classification = { categorySource: 'STATEMENT', needsReview: false }
+              }
+            }
+            if (
+              row.timeSource === 'bank' &&
+              prior.timeSource !== 'bank' &&
+              day(prior.recordedAt) === day(row.recordedAt)
+            )
+              Object.assign(patch, { recordedAt: row.recordedAt, timeSource: 'bank' })
+          }
+          if (Object.keys(patch).length)
+            await tx.update(entries).set(patch).where(eq(entries.id, entryId))
+        }
         await tx
           .insert(evidence)
           .values({ memberId, batchId: batch.id, entryId, kind, fingerprint: row.sourceKey })

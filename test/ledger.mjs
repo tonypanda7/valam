@@ -13,6 +13,32 @@ const { syncSmsForUser, isSMS } = require('../apps/api/dist/sms/smsSyncService.j
 const finance = require('../apps/api/dist/finance.js')
 const { extractSms, postingTime } = require('../apps/api/dist/sms/extract.js')
 const { payeeNames } = require('../apps/api/dist/payee.js')
+const { referenceBlocks } = require('../apps/api/dist/statement-pdf.js')
+const { normalize } = require('../apps/api/dist/imports.js')
+const cell = (x, text) => ({ x, end: x + 40, text })
+function passbook(balance) {
+  const blocks = referenceBlocks()
+  blocks.page([
+    ['Date', 'Particulars', 'Deposits', 'Withdrawals', 'Balance'].map((v, i) => cell(i * 100, v)),
+    [cell(200, 'Opening Balance'), cell(400, '1000.00')],
+    [cell(100, 'UPI/DR/100000000001/DE')],
+    [cell(0, '21-12-2026'), cell(100, 'MO/ABCD/**user/gym//'), cell(300, '200.00'), cell(400, balance)],
+    [cell(100, 'xyz/21/12/2026'),],
+    [cell(100, '05:15:00')],
+    [cell(100, 'Chq: 100000000001')],
+    [cell(200, 'Closing Balance'), cell(400, balance)],
+  ])
+  return blocks.verify()
+}
+assert.throws(() => passbook('900.00'), /opening balance/)
+const [workout] = await normalize({ kind: 'PDF', account: '1234' }, passbook('800.00'))
+assert.deepEqual([workout.payee, workout.note, workout.category, workout.recordedAt.toISOString()],
+  ['DEMO', 'gym', 'Health', '2026-12-20T23:45:00.000Z'])
+const { statementDetails } = require('../apps/api/dist/statement-details.js')
+for (const ignored of ['Paid v', 'Paid via', 'UPI', 'Pay fo', '123456']) {
+  assert.equal(statementDetails(`UPI/P2M/100000000001/DEMO/${ignored}/TEST BANK`, '2026-12-21').note, undefined)
+}
+assert.equal(statementDetails('UPI/P2A/100000000001/DEMO/ABCD/lunch/', '2026-12-21').note, 'lunch')
 let sentNames
 finance.sarvam = async (_path, req) => {
   sentNames = JSON.parse(req.messages[1].content)
@@ -216,6 +242,8 @@ try {
     if (file === branch) {
       assert.match(preview.rows[0].narration, /DEMO CAFE.*Food/)
       assert.equal(preview.rows[0].merchant, 'DEMO CAFE')
+      assert.equal(preview.rows[0].note, 'Food')
+      assert.equal(preview.rows[0].timeSource, 'date')
       assert.equal(preview.rows[1].reference, '100000000002')
       assert.equal(preview.rows[1].balance, 940000)
       await call('imports', {

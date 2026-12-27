@@ -65,8 +65,9 @@ export async function saveAlert(
         sourceKey: row.sourceKey,
         smsId,
         smsType: row.smsType,
-        recordedAt: row.recordedAt,
-        timeSource: row.timeSource,
+        ...(match.timeSource === 'bank' && row.timeSource !== 'bank'
+          ? {}
+          : { recordedAt: row.recordedAt, timeSource: row.timeSource }),
         receivedAt: row.receivedAt,
       })
       .where(eq(entries.id, match.id))

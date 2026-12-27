@@ -37,6 +37,8 @@ To check inbox sync, open Import → SMS → **Sync bank SMS**. Grant SMS permis
 
 Use distinct last-four account identifiers. CSV files need chronological entries with unique references. See `examples/bank.csv` for headers. Text PDFs support date, narration, debit/credit or signed amount, and optional reference and balance columns. Up to 500 rows per import. Running balances validate transitions after the first row. The password prompt appears only for encrypted documents.
 
+Multi-line passbook rows can end with a labelled reference below the date and amounts. Valam checks opening and closing balances where supplied in this layout. It separates UPI remarks from names, skips payment-app boilerplate and uses clear expense notes such as `gym` (Health) or `dress` (Shopping) before merchant heuristics. A timestamp in the narration is used only when its date agrees with the statement date.
+
 Android checks up to 2,000 inbox messages over 90 days before sending matching alerts. The server checks sender/content again and deduplicates by SMS ID and transaction hash. Common field rules extract movements, integer paise, balances, visible account digits, parties, references and timestamps. Failed or scheduled payments are excluded. Only unresolved alerts go to Sarvam 105B for extraction, with source amount and direction checks before storage. Merchant categorization is separate and can use Sarvam. Receipt timestamps are stored separately; an absent bank time is not displayed as a known transaction time.
 
 The browser and iOS accept pasted alerts with the sender ID in brackets, one per line, e.g. `[AD-HDFCBK-S] INR 600.00 debited`.

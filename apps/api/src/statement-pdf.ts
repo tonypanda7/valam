@@ -5,7 +5,15 @@ import { z } from 'zod'
 
 type Cell = { x: number; end: number; text: string }
 type Column =
-  'date' | 'value' | 'merchant' | 'reference' | 'debit' | 'credit' | 'balance' | 'amount' | 'direction'
+  | 'date'
+  | 'value'
+  | 'merchant'
+  | 'reference'
+  | 'debit'
+  | 'credit'
+  | 'balance'
+  | 'amount'
+  | 'direction'
 type Layout = { key: Column; x: number; end: number }[]
 type RecordLine = Partial<Record<Column, string>>
 const months = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ')
@@ -45,13 +53,15 @@ function header(cells: Cell[]): Layout | undefined {
     if (key && !found.some((h) => h.key === key)) found.push({ ...c, key })
   }
   const has = (k: Column) => found.some((h) => h.key === k)
-  if (has('date') && has('merchant') && ((has('credit') && has('debit')) || has('amount'))) return found
+  if (has('date') && has('merchant') && ((has('credit') && has('debit')) || has('amount')))
+    return found
 }
 function money(text: string | undefined) {
   const clean = (text ?? '').replace(/₹|rs\.?|inr|,|\s/gi, '')
   if (!clean || /^[-–—]+$/.test(clean)) return ''
   const m = clean.match(/^(\(?-?\d+(?:\.\d{1,2})?\)?)(?:\(?([cd]r)\.?\)?)?$/i)
-  if (!m) error('A PDF amount could not be read. Use a text statement or review the file with Vision.')
+  if (!m)
+    error('A PDF amount could not be read. Use a text statement or review the file with Vision.')
   const value = m![1].replace(/[()]/g, '')
   return (m![2]?.toLowerCase() === 'dr' || clean.startsWith('(')) && !value.startsWith('-')
     ? '-' + value
@@ -88,13 +98,17 @@ export function finish(records: RecordLine[]) {
       else error(`Missing debit or credit direction at PDF transaction ${i + 1}.`)
     }
     if (!date || !!Number(dr) === !!Number(cr))
-      error(`Could not identify debit and credit at PDF transaction ${i + 1}. Try a bank CSV or Vision.`)
+      error(
+        `Could not identify debit and credit at PDF transaction ${i + 1}. Try a bank CSV or Vision.`,
+      )
     const balance = money(r.balance)
     const rawRef = r.reference?.replace(/\s/g, '')
     const ref =
       rawRef && !/^[-–—0]+$/.test(rawRef)
         ? rawRef
-        : description.match(/(?:UPI(?:\/P2[AMP])?|UTR|RRN|IMPS|REF)[\s:/-]*(\d{10,18})\b/i)?.[1]
+        : description.match(
+            /(?:UPI(?:\/(?:P2[AMP]|DR|CR))?|UTR|RRN|IMPS|REF)[\s:/-]*(\d{10,18})\b/i,
+          )?.[1]
     const key =
       ref ||
       'PDF-' +
@@ -104,7 +118,7 @@ export function finish(records: RecordLine[]) {
           .slice(0, 24)
     const n = (occurrences.get(key) ?? 0) + 1
     occurrences.set(key, n)
-    const fields = [date!, description.slice(0, 120), n === 1 ? key : key + '-' + n, dr, cr]
+    const fields = [date!, description, n === 1 ? key : key + '-' + n, dr, cr]
     if (balance) fields.push(balance)
     return fields
   })
@@ -123,8 +137,100 @@ export function finish(records: RecordLine[]) {
   if (rows[0]?.[0] > rows.at(-1)?.[0]! || (!reconciles(rows) && reconciles([...rows].reverse())))
     rows.reverse()
   if (!reconciles(rows))
-    error('The extracted amounts do not match the PDF running balances. Check the statement or try CSV.')
+    error(
+      'The extracted amounts do not match the PDF running balances. Check the statement or try CSV.',
+    )
   return rows
+}
+
+// Some tables center the date and figures vertically in a multi-line row.
+// A labelled reference closes the block; the date is not its first line.
+export function referenceBlocks() {
+  const terminator = /^(?:chq|cheque|ref(?:erence)?|utr)(?:\s*no\.?)?\s*[:#]\s*(\S+)$/i
+  const rows: RecordLine[] = []
+  let layout: Layout | undefined
+  let opening: number | undefined, closing: number | undefined
+  let row: RecordLine = {}
+  let parts: string[] = []
+  const paise = (s?: string) => Math.round(Number(money(s)) * 100)
+  function page(lines: Cell[][]) {
+    if (closing !== undefined) return true
+    const start = lines.findIndex((cells) => !!header(cells))
+    const columns = start < 0 ? undefined : header(lines[start])
+    if (
+      !layout &&
+      (!columns ||
+        columns.some((c) => c.key === 'reference') ||
+        !['date', 'merchant', 'credit', 'debit', 'balance'].every((k) =>
+          columns.some((c) => c.key === k),
+        ) ||
+        !lines.some((cells) => cells.some((c) => terminator.test(c.text))))
+    )
+      return false
+    if (columns) layout = columns
+    const col = (k: Column) => layout!.find((c) => c.key === k)!
+    const moneyCols = layout!
+      .filter((c) => ['debit', 'credit', 'balance'].includes(c.key))
+      .sort((a, b) => a.x - b.x)
+    const left = col('date').end + 4
+    const right = (col('merchant').end + moneyCols[0].x) / 2
+    for (const cells of lines.slice(start + 1)) {
+      const text = cells.map((c) => c.text).join(' ')
+      if (/^page\s+\d/i.test(text)) continue
+      if (/^(?:opening|closing) balance\b/i.test(text)) {
+        const amount = paise(cells.at(-1)!.text)
+        if (/^opening/i.test(text)) opening = amount
+        else {
+          closing = amount
+          break
+        }
+        continue
+      }
+      let ref: string | undefined
+      for (const c of cells) {
+        if (c.x < left && datePattern.test(c.text)) {
+          if (row.date) error('Missing reference between two statement payments.')
+          row.date = c.text
+        } else if (c.x < right) {
+          const match = c.text.match(terminator)
+          if (match) ref = match[1]
+          else parts.push(c.text)
+        } else if (/\d/.test(c.text)) {
+          const slot = moneyCols.reduce((a, b) =>
+            Math.abs(c.end - a.end) < Math.abs(c.end - b.end) ? a : b,
+          )
+          if (row[slot.key]) error('Ambiguous statement amount.')
+          row[slot.key] = c.text
+        }
+      }
+      if (ref) {
+        if (!row.date || !row.balance || !parts.length) error('Incomplete payment in statement.')
+        const merchant = parts
+          .join('')
+          .replace(/(\d{2}\/\d{2}\/(?:\d{4}|\d{2}))(\d\d:\d\d:\d\d)/g, '$1 $2')
+        const upi = merchant.match(/^UPI\/(DR|CR)\/(\d{12})\//i)
+        if (upi && (upi[2] !== ref || (upi[1].toUpperCase() === 'DR') !== !!paise(row.debit)))
+          error('Payment reference or direction disagrees with the statement columns.')
+        rows.push({ ...row, merchant, reference: ref })
+        row = {}
+        parts = []
+      }
+    }
+    return true
+  }
+  function verify() {
+    if (!layout) return
+    if (!rows.length || row.date || row.debit || row.credit || row.balance)
+      error('Incomplete final statement payment.')
+    const ordered = finish(rows)
+    const first = ordered[0]
+    if (opening !== undefined && opening + paise(first[4]) - paise(first[3]) !== paise(first[5]))
+      error('The first payment does not reconcile with the opening balance.')
+    if (closing !== undefined && closing !== paise(ordered.at(-1)![5]))
+      error('The last payment does not reconcile with the closing balance.')
+    return ordered
+  }
+  return { page, verify }
 }
 
 // "Tran Date / Chq No / Particulars / Debit / Credit / Balance / Init. Br"
@@ -161,7 +267,9 @@ function branchTable() {
       .filter((c) => c.x >= start && c.x < end)
       .map((c) => c.text)
       .join(' ')
-    const amounts = cells.filter((c) => c.x >= end && c.x < branchX - 4 && /^[\d,]+\.\d\d$/.test(c.text))
+    const amounts = cells.filter(
+      (c) => c.x >= end && c.x < branchX - 4 && /^[\d,]+\.\d\d$/.test(c.text),
+    )
     if (/^opening balance/i.test(text) && amounts.length === 1) {
       opening = cents(amounts[0].text)
       return true
@@ -179,7 +287,8 @@ function branchTable() {
       if (text && !amounts.length && cells[0].x >= start) narration.push(text)
       return true
     }
-    if (amounts.length !== 2) error(`Missing amount or balance at PDF transaction ${rows.length + 1}.`)
+    if (amounts.length !== 2)
+      error(`Missing amount or balance at PDF transaction ${rows.length + 1}.`)
     const [amount, balance] = amounts
     const debit = amount.end < col('credit').x
     const reference = cells.find((c) => c.x >= col('reference').x - 4 && c.x < start)?.text
@@ -230,6 +339,7 @@ export async function pdf(data: string, password?: string) {
     if (doc.numPages > 100) error('Choose a statement of up to 100 pages.')
     const records: RecordLine[] = []
     const branch = branchTable()
+    const blocks = referenceBlocks()
     let layout: Layout | undefined,
       hasText = false,
       active: RecordLine | undefined
@@ -248,8 +358,14 @@ export async function pdf(data: string, password?: string) {
         }
       if (!lines.size) error(`Page ${p} has no selectable text. Use Vision for scanned statements.`)
       active = undefined
-      for (const [, cells] of [...lines].sort(([a], [b]) => b - a)) {
-        cells.sort((a, b) => a.x - b.x)
+      const ordered = [...lines]
+        .sort(([a], [b]) => b - a)
+        .map(([, cells]) => cells.sort((a, b) => a.x - b.x))
+      if (blocks.page(ordered)) {
+        page.cleanup()
+        continue
+      }
+      for (const cells of ordered) {
         const text = cells.map((c) => c.text).join(' ')
         const columns = header(cells)
         if (branch.read(cells, columns)) continue
@@ -269,7 +385,11 @@ export async function pdf(data: string, password?: string) {
         if (layout && cells.length > 1) {
           const r = readCells(cells, layout)
           if (parseDate(r.date ?? '')) {
-            if (/^(opening balance|closing balance|brought forward|balance b\/f)/i.test(r.merchant ?? ''))
+            if (
+              /^(opening balance|closing balance|brought forward|balance b\/f)/i.test(
+                r.merchant ?? '',
+              )
+            )
               continue
             active = r
             records.push(r)
@@ -300,6 +420,8 @@ export async function pdf(data: string, password?: string) {
       }
       page.cleanup()
     }
+    const completed = blocks.verify()
+    if (completed) return completed
     const extracted = branch.verify() ?? records
     if (!hasText || !extracted.length)
       error('No bank transaction table found. Try the bank CSV or use Vision for a scan.')
