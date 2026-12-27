@@ -1,8 +1,9 @@
 // Adapter for the Valam SMS service's persistence calls. No separate database.
 import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import { db } from '../accounts'
-import { banks, entries, rules } from '../schema'
-import { day } from '../imports'
+import { banks, entries, rules, pendingAlerts } from '../schema'
+import { day, lock } from '../imports'
+import { saveAlert } from './review'
 
 export type Category = string
 export type CategorySource = string
@@ -11,6 +12,7 @@ type Key = { userId: string; identifier: string }
 type Classification = NonNullable<typeof entries.$inferSelect.classification> & { category: string }
 type SMS = {
   smsId: string
+  reference: string | null
   userId: string
   bankAccountId: string
   source: 'SMS'
@@ -32,15 +34,35 @@ function fields({ category, ...classification }: Classification) {
 
 export default {
   importedSms: {
-    findMany({ where }: { where: { userId: string; smsId: { in: string[] } }; select: { smsId: true } }) {
+    findMany({
+      where,
+    }: {
+      where: { userId: string; smsId: { in: string[] } }
+      select: { smsId: true }
+    }) {
       return db
         .select({ smsId: entries.smsId })
         .from(entries)
         .where(and(eq(entries.memberId, where.userId), inArray(entries.smsId, where.smsId.in)))
+        .unionAll(
+          db
+            .select({ smsId: pendingAlerts.smsId })
+            .from(pendingAlerts)
+            .where(
+              and(
+                eq(pendingAlerts.memberId, where.userId),
+                inArray(pendingAlerts.smsId, where.smsId.in),
+              ),
+            ),
+        )
     },
   },
   bankAccount: {
-    async findFirst({ where }: { where: { userId: string; bankName: string; accountNumber?: string } }) {
+    async findFirst({
+      where,
+    }: {
+      where: { userId: string; bankName: string; accountNumber?: string }
+    }) {
       const [row] = await db
         .select()
         .from(banks)
@@ -74,7 +96,10 @@ export default {
           balance: data.balance,
           asOf: day(),
         })
-        .onConflictDoUpdate({ target: [banks.memberId, banks.suffix], set: { name: data.bankName } })
+        .onConflictDoUpdate({
+          target: [banks.memberId, banks.suffix],
+          set: { name: data.bankName },
+        })
         .returning()
       return account(row)
     },
@@ -108,25 +133,18 @@ export default {
         .select()
         .from(banks)
         .where(and(eq(banks.id, d.bankAccountId), eq(banks.memberId, d.userId)))
-      const [row] = await db
-        .insert(entries)
-        .values({
-          memberId: d.userId,
+      return db.transaction(async (tx) => {
+        await lock(tx, d.userId)
+        return saveAlert(tx, d.userId, d.smsId, {
           account: bank.suffix,
-          sourceKey: 'sms:' + d.transactionHash,
-          smsId: d.smsId,
+          sourceKey: 'sms:' + d.transactionHash + (d.reference ? ':' + d.reference : ''),
+          reference: d.reference,
           smsType: d.type,
           merchant: d.description,
-          category: d.category,
-          classification: { categorySource: d.categorySource, needsReview: d.needsReview },
           paise: d.type === 'INCOME' ? d.amount : -d.amount,
-          source: d.source,
-          recordedAt: d.dateTime,
+          recordedAt: d.dateTime.toISOString(),
         })
-        .onConflictDoNothing()
-        .returning({ id: entries.id, description: entries.merchant })
-      if (!row) throw Object.assign(Error('Already imported'), { code: 'P2002' })
-      return row
+      })
     },
     async findFirst({ where }: { where: { id: string } }) {
       const [row] = await db
@@ -152,7 +170,11 @@ export default {
       where,
       data,
     }: {
-      where: { userId: string; id: { not: string }; description: { contains: string; mode: string } }
+      where: {
+        userId: string
+        id: { not: string }
+        description: { contains: string; mode: string }
+      }
       data: Classification
     }) {
       const rows = await db
@@ -184,12 +206,22 @@ export default {
       create: c,
     }: {
       where: { userId_identifier: Key }
-      create: Key & { category: string; source: string; identifierType: IdentifierType; useCount: number }
+      create: Key & {
+        category: string
+        source: string
+        identifierType: IdentifierType
+        useCount: number
+      }
       update: unknown
     }) {
       await db
         .insert(rules)
-        .values({ memberId: c.userId, merchant: c.identifier, category: c.category, origin: c.source })
+        .values({
+          memberId: c.userId,
+          merchant: c.identifier,
+          category: c.category,
+          origin: c.source,
+        })
         .onConflictDoUpdate({
           target: [rules.memberId, rules.merchant],
           set: { category: c.category, origin: c.source, useCount: sql`${rules.useCount}+1` },

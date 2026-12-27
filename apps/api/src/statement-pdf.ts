@@ -73,7 +73,7 @@ function readCells(cells: Cell[], layout: Layout) {
   }
   return row
 }
-function finish(records: RecordLine[]) {
+export function finish(records: RecordLine[]) {
   const occurrences = new Map<string, number>()
   const rows = records.map((r, i) => {
     const date = parseDate(r.date ?? '')

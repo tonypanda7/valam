@@ -5,6 +5,7 @@ import { current, db } from './accounts'
 import { ledger } from './ledger'
 import { day, fail } from './imports'
 import { plans } from './schema'
+import { finish } from './statement-pdf'
 
 export async function sarvam(path: string, data?: object) {
   const key = process.env.SARVAM_API_KEY
@@ -12,7 +13,10 @@ export async function sarvam(path: string, data?: object) {
   const form = data instanceof FormData
   const response = await fetch('https://api.sarvam.ai/' + path, {
     method: data ? 'POST' : 'GET',
-    headers: { 'api-subscription-key': key, ...(form ? {} : { 'Content-Type': 'application/json' }) },
+    headers: {
+      'api-subscription-key': key,
+      ...(form ? {} : { 'Content-Type': 'application/json' }),
+    },
     body: form ? data : JSON.stringify(data),
     signal: AbortSignal.timeout(45000),
   }).catch(() => fail('Sarvam unavailable. Try again.'))
@@ -65,6 +69,89 @@ function local(question: string, rows: Awaited<ReturnType<typeof ledger>>) {
     group: /by merchant/.test(q) ? 'merchant' : 'category',
   })
 }
+export async function extractStatement(data: string, checkAgainstPrint = false) {
+  const form = new FormData()
+  const fields = ['date', 'description', 'reference', 'debit', 'credit', 'balance']
+  const properties = Object.fromEntries(
+    fields.map((name) => [
+      name,
+      {
+        type: 'string',
+        description:
+          name === 'date'
+            ? 'Posting date YYYY-MM-DD'
+            : name === 'debit' || name === 'credit'
+              ? `${name} in INR as printed. Preserve a printed dash as "-", never infer a zero.`
+              : name,
+      },
+    ]),
+  )
+  form.append(
+    'file',
+    new Blob([new Uint8Array(Buffer.from(data, 'base64'))], { type: 'application/pdf' }),
+    'statement.pdf',
+  )
+  form.append(
+    'schema',
+    JSON.stringify({
+      type: 'object',
+      properties: {
+        rows: {
+          type: 'array',
+          description:
+            'Every transaction in printed order, including wrapped narrations. Exclude opening and closing balances and totals. Copy UTR or bank reference exactly; leave blank if absent.',
+          items: { type: 'object', properties },
+        },
+      },
+    }),
+  )
+  form.append('language', 'en-IN')
+  form.append('output_format', 'json')
+  const { job_id } = await sarvam('doc-ai/v1/job/extract', form)
+  const path = 'doc-ai/v1/job/' + encodeURIComponent(job_id)
+  for (let attempt = 0; attempt < 45; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    const { status } = await sarvam(path + '/status')
+    if (status === 'completed') {
+      const { result, annotations, usage } = await sarvam(path + '/results')
+      if (
+        usage?.pages_failed ||
+        usage?.pages_discarded ||
+        usage?.pages_succeeded !== usage?.pages_total ||
+        !Array.isArray(result?.rows) ||
+        !result.rows.length ||
+        result.rows.length > 500
+      )
+        fail('Incomplete extraction. Use CSV.')
+      return finish(
+        result.rows.map((row: Record<string, string | null>, i: number) => {
+          for (const key of fields) {
+            // The caller replaces references and checks every numeric field and date
+            // against the text layer before accepting any of these rows.
+            if (checkAgainstPrint && key !== 'description') continue
+            if (row[key] == null && ['reference', 'debit', 'credit'].includes(key)) continue
+            if (typeof row[key] !== 'string' || !(annotations?.rows?.[i]?.[key]?.confidence >= 0.9))
+              fail(`Check row ${i + 1}: uncertain ${key}.`)
+          }
+          if (!row.balance?.trim() || /^[-–—]$/.test(row.balance.trim()))
+            fail('Missing running balance.')
+          return {
+            date: row.date!,
+            merchant: row.description!,
+            reference: checkAgainstPrint ? '' : (row.reference ?? ''),
+            debit: row.debit ?? '',
+            credit: row.credit ?? '',
+            balance: row.balance,
+          }
+        }),
+      )
+    }
+    if (['failed', 'rejected', 'partially_completed'].includes(status))
+      fail('Document extraction failed. Use CSV.')
+  }
+  fail('Document extraction timed out.')
+}
+
 @Controller()
 export class Finance {
   @Post('vision')
@@ -72,73 +159,13 @@ export class Finance {
     const { settings } = await current(auth)
     if (!settings.documents) fail('Enable document extraction in Profile.')
     const { data } = z.object({ data: z.string().max(7000000) }).parse(body)
-    const form = new FormData()
-    const fields = ['date', 'description', 'reference', 'debit', 'credit', 'balance']
-    const properties = Object.fromEntries(
-      fields.map((name) => [
-        name,
-        {
-          type: 'string',
-          description:
-            name === 'date'
-              ? 'Posting date YYYY-MM-DD'
-              : name === 'debit' || name === 'credit'
-                ? `${name} in INR as printed. Preserve a printed dash as "-", never infer a zero.`
-                : name,
-        },
-      ]),
-    )
-    form.append(
-      'file',
-      new Blob([new Uint8Array(Buffer.from(data, 'base64'))], { type: 'application/pdf' }),
-      'statement.pdf',
-    )
-    form.append(
-      'schema',
-      JSON.stringify({
-        type: 'object',
-        properties: {
-          rows: {
-            type: 'array',
-            description: 'Every transaction oldest first, exclude opening and closing totals',
-            items: { type: 'object', properties },
-          },
-        },
-      }),
-    )
-    form.append('language', 'en-IN')
-    form.append('output_format', 'json')
-    const { job_id } = await sarvam('doc-ai/v1/job/extract', form)
-    const path = 'doc-ai/v1/job/' + encodeURIComponent(job_id)
-    for (let attempt = 0; attempt < 45; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 2000))
-      const { status } = await sarvam(path + '/status')
-      if (status === 'completed') {
-        const { result, annotations, usage } = await sarvam(path + '/results')
-        if (usage?.pages_failed || !Array.isArray(result?.rows) || !result.rows.length)
-          fail('Incomplete extraction. Use CSV.')
-        const rows = result.rows.map((row: Record<string, string | null>, i: number) =>
-          fields
-            .map((key) => {
-              if (!(annotations?.rows?.[i]?.[key]?.confidence >= 0.9))
-                fail('Low-confidence document. Use CSV.')
-              if (
-                (key === 'debit' || key === 'credit') &&
-                (row[key] === null || /^[-–—]$/.test(String(row[key]).trim()))
-              )
-                return '""'
-              if (row[key] == null) fail('Incomplete extraction. Use CSV.')
-              return '"' + String(row[key]).replaceAll('"', '""') + '"'
-            })
-            .join(','),
-        )
-        // The import preview validates one nonzero side per payment and running balances.
-        return { csv: [fields.join(','), ...rows].join('\n') }
-      }
-      if (['failed', 'rejected', 'partially_completed'].includes(status))
-        fail('Document extraction failed. Use CSV.')
+    const rows = await extractStatement(data)
+    return {
+      csv: [
+        'date,description,reference,debit,credit,balance',
+        ...rows.map((row) => row.map((v) => '"' + v.replaceAll('"', '""') + '"').join(',')),
+      ].join('\n'),
     }
-    fail('Document extraction timed out.')
   }
   @Post('finance/query')
   async query(@Headers('authorization') auth: string, @Body() body: unknown) {

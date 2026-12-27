@@ -3,6 +3,7 @@ import { concurrentSarvamCall } from './sarvamService'
 import { createTransactionHash } from './transactionHashService'
 import { io } from './events'
 import { classifyTransaction } from './classificationServices'
+import { bankReference } from '../reconcile'
 export interface RawSms {
   smsBody: string
   smsId: string
@@ -14,6 +15,7 @@ export interface SmsSyncResult {
   success: number
   skipped: number
   failed: number
+  pending: number
   errors: string[]
 }
 
@@ -117,7 +119,7 @@ export const isSMS = (sender: string, body: string): boolean => {
 }
 
 export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
-  const result: SmsSyncResult = { success: 0, skipped: 0, failed: 0, errors: [] }
+  const result: SmsSyncResult = { success: 0, skipped: 0, pending: 0, failed: 0, errors: [] }
 
   if (messages.length === 0) return result
   console.log(`[SmsSync] ${messages.length} raw SMS received for user ${userId}`)
@@ -185,57 +187,23 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                 },
               })
             } else {
-              // Step 2: Check if bankName exists for that user
-              const existingBank = await prisma.bankAccount.findFirst({
-                where: { userId, bankName },
+              // Same bank does not imply same account. Unknown suffixes need review.
+              bankAcc = await prisma.bankAccount.create({
+                data: {
+                  userId,
+                  accountNumber,
+                  bankName,
+                  accountType: 'SAVINGS',
+                  balance: transaction.balance ?? 0,
+                },
               })
-
-              if (existingBank) {
-                // Yes then use that acc the first one that comes
-                bankAcc = existingBank
-
-                // "later update": If existing acc is 'UNKNOWN' and we have a valid accountNumber now, update it
-                if (bankAcc.accountNumber === 'UNKNOWN' && accountNumber) {
-                  bankAcc = await prisma.bankAccount.update({
-                    where: { id: bankAcc.id },
-                    data: {
-                      accountNumber,
-                      ...(transaction.balance != null && { balance: transaction.balance }),
-                      lastSyncedAt: new Date(),
-                    },
-                  })
-                  console.log(
-                    `[SmsSync] Upgraded bank account ${bankAcc.id} number from 'UNKNOWN' to '${accountNumber}'`,
-                  )
-                } else {
-                  // Just update balance/timestamp
-                  bankAcc = await prisma.bankAccount.update({
-                    where: { id: bankAcc.id },
-                    data: {
-                      ...(transaction.balance != null && { balance: transaction.balance }),
-                      lastSyncedAt: new Date(),
-                    },
-                  })
-                }
-              } else {
-                // Step 3: If no (bank name doesn't exist for user) check if acc num is valid
-                const finalAccNumber = accountNumber || 'UNKNOWN'
-                bankAcc = await prisma.bankAccount.create({
-                  data: {
-                    userId,
-                    accountNumber: finalAccNumber,
-                    bankName,
-                    accountType: 'SAVINGS',
-                    balance: transaction.balance ?? 0,
-                  },
-                })
-              }
             }
             const savedTransaction = await prisma.transaction.create({
               data: {
                 userId,
                 bankAccountId: bankAcc.id,
                 smsId,
+                reference: bankReference(sms.smsBody),
                 type: transaction.type,
                 amount: transaction.amount,
                 description: transaction.description,
@@ -254,7 +222,14 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                 ),
               },
             })
-            // The ledger saves the SMS ID atomically with the transaction.
+            if (savedTransaction === 'pending') {
+              result.pending++
+              continue
+            }
+            if (savedTransaction === 'matched') {
+              result.skipped++
+              continue
+            }
 
             // Classify async — don't block the loop
             classifications.push(
@@ -281,7 +256,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
     )
     result.failed += newSms.filter((m) => !processed.has(m.smsId)).length
   } catch (err: any) {
-    result.failed = messages.length - result.skipped - result.success
+    result.failed = messages.length - result.skipped - result.success - result.pending
     result.errors.push(`Sarvam batch failed: ${err.message}`)
     console.error(`[SmsSync] Sarvam call failed: ${err.message}`)
   }

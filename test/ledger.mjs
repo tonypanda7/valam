@@ -245,6 +245,44 @@ try {
   const saved = (await call('ledger', undefined, tokens[1])).rows
   assert.equal(saved.filter((row) => row.paise === -1000000).length, 1)
   assert.equal(saved.some((row) => row.paise === -10000000), false)
+  // Same account, direction and bank reference, but unrelated merchant strings
+  // and a four-day posting lag. Test both ingestion orders and manual review.
+  const shifted = n => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10)
+  const csv = (reference, amount, offset) => ({
+    account: '4821', kind: 'CSV', confirm: true,
+    data: `date,description,reference,debit,credit\n${shifted(offset)},Card settlement,${reference},${amount},`,
+  })
+  const alert = async (id, amount, reference) => {
+    finance.sarvam = async (_path, req) => {
+      const item = { ...transaction(id), description: 'Cafe receipt', amount: amount * 100 }
+      const result = req.messages[0].content.includes('SMS messages:')
+        ? { results: [item] } : { category: 'FOOD', confidence: 0.99 }
+      return { choices: [{ message: { content: JSON.stringify(result) } }] }
+    }
+    return syncSmsForUser(second, [{
+      ...alerts[0], smsId: id, smsBody: `INR ${amount} debited. UPI Ref No: ${reference}`,
+    }])
+  }
+  const upload = body => call('imports', body, tokens[1])
+  assert.equal((await alert('136', 201, '123456789012')).success, 1)
+  const later = csv('123456789012', 201, 4)
+  assert.equal((await upload(later)).existing, 1)
+  assert.equal((await upload(later)).added, 0)
+  const earlier = csv('123456789013', 202, -4)
+  await upload(earlier)
+  assert.equal((await alert('137', 202, '123456789013')).skipped, 1)
+  assert.equal((await upload(earlier)).added, 0)
+  await upload(csv('T203', 203, -2))
+  assert.equal((await alert('138', 203, '')).pending, 1)
+  const [review] = (await call('sms/status', undefined, tokens[1])).reviews
+  assert.equal(review.candidates.length, 1)
+  const resolve = { id: review.id, choice: review.candidates[0].id }
+  await assert.rejects(call('sms/resolve', resolve), /400/)
+  await call('sms/resolve', resolve, tokens[1])
+  const after = (await call('ledger', undefined, tokens[1])).rows
+  assert.equal(after.length, saved.length + 3)
+  assert.equal(after.filter(r => r.verified && r.source === 'SMS').length, 3)
+  assert.equal((await call('sms/status', undefined, tokens[1])).reviews.length, 0)
   console.log('PASS reconciliation, isolation, linked spending, multilingual totals, plans and forecast')
 } finally {
   for (const token of tokens) await call('account', undefined, token, 'DELETE')

@@ -38,6 +38,28 @@ export const sessions = pgTable('sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 })
 
+// Unresolved alerts stay out of spending totals until the user decides.
+export const pendingAlerts = pgTable(
+  'pending_alerts',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    smsId: text('sms_id').notNull(),
+    payment: jsonb().notNull().$type<{
+      account: string
+      reference: string | null
+      merchant: string
+      paise: number
+      recordedAt: string
+      smsType: string
+      sourceKey: string
+    }>(),
+  },
+  (t) => [unique().on(t.memberId, t.smsId)],
+)
+
 export const entries = pgTable(
   'entries',
   {

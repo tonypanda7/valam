@@ -41,11 +41,15 @@ Valam uses Drizzle and Sarvam 105B for SMS processing. Android checks up to 2,00
 
 The browser and iOS accept pasted alerts with the sender ID in brackets, one per line, e.g. `[AD-HDFCBK-S] INR 600.00 debited`.
 
+Across SMS and statements, a unique bank reference, known matching account, signed amount and posting dates within seven Indian calendar days allow automatic linking. Otherwise, same-amount candidates within three days go to review in the statement preview or **Sync SMS**. Unknown account suffixes require review. Unresolved incoming alerts stay outside totals. Names and exact timestamps are not matching keys.
+
 ## Optional integrations
 
 Copy `apps/api/.env.example` to `apps/api/.env`, fill server-only values and restart dev. Leave `IMPORT_KEY` unset in local dev to use the generated `.local/import-key`. Back it up with the database. Normalized import snapshots are AES-256-GCM encrypted; searchable ledger columns are ordinary PostgreSQL data. Use encrypted volumes and backups for deployment. Use synthetic records for testing.
 
-Set `SARVAM_API_KEY` and enable individual services in **Profile**: Sarvam 105B for question filters, Saaras v4 and Bulbul v4 Flash for speech, Document AI Extract for selected redacted PDFs via **Vision**. Voice input populates a draft for review. With services off, text PDFs and CSV are parsed by the Valam server. Email recovery requires `SMTP_URL` and `MAIL_FROM`. No live bank connection.
+Set `SARVAM_API_KEY` and enable individual services in **Profile**: Sarvam 105B for question filters, Saaras v4 and Bulbul v4 Flash for speech. Voice input populates a draft for review. Email recovery requires `SMTP_URL` and `MAIL_FROM`. No live bank connection.
+
+In **Import → PDF**, enable **Sarvam Document AI + 105B** to send the selected PDF for extraction and its narrations for merchant and category labels. When available, text-layer dates, amounts, balances and references cross-check the result. Password-protected text PDFs use local extraction and send only narrations and direction for labelling. The preview identifies fallback extraction and label coverage. Confirm within one hour to save the same encrypted preview without repeating model calls. With sharing off, text PDFs and CSV are parsed by the Valam server.
 
 With dev running, `npm test` creates and deletes isolated synthetic users. It checks concurrent reimports, ambiguous matches, authorization, reimbursements, three-language queries, planning, forecasts and source deletion.
 

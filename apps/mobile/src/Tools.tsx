@@ -196,7 +196,9 @@ export function Cash({ done, profile }: Done & { profile: Profile }) {
   )
 }
 type Preview = Entry & { match?: string; candidates: Entry[]; reference: string }
-type SyncState = { running: boolean; success: number; skipped: number; failed: number }
+type SyncState = { running: boolean; success: number; skipped: number; failed: number; reviews?: Preview[] }
+const paymentDate = (r: Entry) => new Date(Date.parse(r.recordedAt) + 19800000).toISOString().slice(0, 10)
+const paymentLabel = (r: Entry) => [r.merchant, paymentDate(r), `•• ${r.account}`, r.reference].filter(Boolean).join(' · ')
 function SmsSync({ profile }: { profile: Profile }) {
   const { s } = useUI()
   const [daily, setDaily] = useState(false)
@@ -249,6 +251,20 @@ function SmsSync({ profile }: { profile: Profile }) {
         </View>
       )}
       <Note value={error || status.error?.message || ''} />
+      {job?.reviews?.map(alert => (
+        <View key={alert.id} style={[s.card, { marginVertical: 10 }]}>
+          <T style={s.bold}>{signed(alert.paise)} · {paymentLabel(alert)}</T>
+          <T style={s.sub}>This SMS is not counted yet. Is it a statement payment?</T>
+          {[...alert.candidates.map(c => ({ choice: c.id, label: paymentLabel(c) })),
+            { choice: 'new', label: 'Keep separate' }].map(({ choice, label }) => (
+            <Link key={choice} label={label} action={() => run(async () => {
+              await request('sms/resolve', 'POST', { id: alert.id, choice })
+              await status.refetch()
+              await client.invalidateQueries({ queryKey: ['ledger'] })
+            })} />
+          ))}
+        </View>
+      ))}
       {Platform.OS === 'android' ? (
         <>
           <Button
@@ -322,19 +338,19 @@ function SmsSync({ profile }: { profile: Profile }) {
 export function Statement({
   done,
   profile,
-  initial = 'CSV',
+  initial = 'PDF',
 }: Done & { profile: Profile; initial?: string }) {
   const { s } = useUI()
   const [account, change] = useState(''),
     [kind, mode] = useState(initial),
     [locked, setLocked] = useState(''),
     [password, unlock] = useState('')
-  const [preview, set] = useState<{ rows: Preview[]; data: string; kind: string }>(),
+  const client = useQueryClient()
+  const [preview, set] = useState<{ rows: Preview[]; data?: string; kind: string; preview?: string; engine?: string }>(),
     [choices, pick] = useState<Record<string, string>>({})
   const { run, pending, error } = useTask()
   async function load() {
-    let data = locked,
-      format = kind
+    let data = locked
     if (!data) {
       const result = await getDocumentAsync({
         type:
@@ -344,15 +360,12 @@ export function Statement({
       const file = result.assets[0]
       if ((file.size || 0) > 5000000) throw Error('Choose a file under 5 MB.')
       data = kind === 'CSV' ? await readCsv(file.uri) : await readBinary(file.uri)
-      if (kind === 'Vision') {
-        data = (await request<{ csv: string }>('vision', 'POST', { data })).csv
-        format = 'CSV'
-      }
     }
-    const { rows } = await request<{ rows: Preview[] }>('imports', 'POST', {
+    const result = await request<{ rows: Preview[]; preview?: string; engine?: string }>('imports', 'POST', {
       account,
       data,
-      kind: format,
+      kind,
+      local: !profile.settings.documents,
       password,
     }).catch((e) => {
       if (kind === 'PDF' && e.message.includes('PDF password')) setLocked(data)
@@ -361,9 +374,9 @@ export function Statement({
     setLocked('')
     pick({})
     set({
-      rows,
-      data,
-      kind: format,
+      ...result,
+      data: result.preview ? undefined : data,
+      kind,
     })
   }
   if (preview) {
@@ -372,6 +385,7 @@ export function Statement({
     return (
       <>
         <T style={s.title}>Review {preview.rows.length} entries</T>
+        {!!preview.engine && <T style={s.sub}>{preview.engine}</T>}
         <T style={s.sub}>
           •• {account} · {matches} matched · {review.length} to review ·{' '}
           {preview.rows.length - matches - review.length} new
@@ -379,14 +393,14 @@ export function Statement({
         {review.map((r) => (
           <View key={r.reference} style={[s.card, { marginTop: 12 }]}>
             <T style={s.bold}>
-              {r.merchant} · {signed(r.paise)} · {r.reference}
+              {r.merchant} · {signed(r.paise)} · {paymentDate(r)} · {r.reference}
             </T>
-            <T>Same payment?</T>
+            <T>Same payment as an SMS?</T>
             {r.candidates.map((c) => (
               <Link
                 key={c.id}
-                label={`${choices[r.reference] === c.id ? '✓ ' : ''}${c.merchant} · ${c.reference} · ${c.recordedAt.slice(0, 10)}`}
-                action={() => pick({ ...choices, [r.reference]: c.id })}
+                label={`${choices[r.reference] === c.id ? '✓ ' : ''}${paymentLabel(c)}`}
+                action={() => pick({ ...Object.fromEntries(Object.entries(choices).filter(([, id]) => id !== c.id)), [r.reference]: c.id })}
               />
             ))}
             <Link
@@ -405,8 +419,10 @@ export function Statement({
               const saved = await request<{ added: number; existing: number }>('imports', 'POST', {
                 account,
                 data: preview.data,
+                preview: preview.preview,
+                local: !profile.settings.documents,
                 kind: preview.kind,
-                password,
+                password: preview.preview ? undefined : password,
                 confirm: true,
                 choices,
               })
@@ -421,7 +437,7 @@ export function Statement({
   return (
     <>
       <Choices
-        items={profile.settings.documents ? ['CSV', 'PDF', 'SMS', 'Vision'] : ['CSV', 'PDF', 'SMS']}
+        items={['PDF', 'CSV', 'SMS']}
         value={kind}
         set={(v) => {
           mode(v)
@@ -435,11 +451,20 @@ export function Statement({
         <>
           <T style={[s.sub, { marginBottom: 16 }]}>
             {kind === 'PDF'
-              ? 'Choose a bank statement with selectable text. Review the extracted transactions before saving.'
-              : kind === 'Vision'
-                ? 'Send a redacted PDF to Sarvam Document AI. Review all extracted rows before saving.'
-                : 'Oldest first: Date, Description, Reference, Debit, Credit, Balance. Use YYYY-MM-DD.'}
+              ? profile.settings.documents
+                ? 'Send this PDF to Sarvam Document AI and narrations to 105B for merchant names and categories. Review before saving.'
+                : 'Local text extraction is active. Enable Sarvam to read scanned statements and label transactions.'
+              : 'Oldest first: Date, Description, Reference, Debit, Credit, Balance. Use YYYY-MM-DD.'}
           </T>
+          {kind === 'PDF' && (
+            <View style={[s.between, { marginBottom: 16 }]}>
+              <T style={s.bold}>Sarvam Document AI + 105B</T>
+              <Switch disabled={pending} value={profile.settings.documents} onValueChange={documents => run(async () => {
+                const updated = await request<Profile>('account', 'PATCH', { settings: { ...profile.settings, documents } })
+                client.setQueryData(['profile'], updated)
+              })} />
+            </View>
+          )}
           <Field
             label="Last four account digits"
             maxLength={4}
@@ -463,12 +488,10 @@ export function Statement({
           <Button
             label={
               pending
-                ? 'Reading…'
+                ? kind === 'PDF' && profile.settings.documents ? 'Extracting and checking…' : 'Reading…'
                 : locked
                   ? 'Unlock statement'
-                  : kind === 'Vision'
-                    ? 'Choose PDF for Sarvam'
-                    : `Choose ${kind}`
+                  : `Choose ${kind}`
             }
             disabled={pending || !/^\d{4}$/.test(account)}
             action={() => run(load)}

@@ -65,7 +65,7 @@ export default function Index() {
   const syncing = useQuery({
     queryKey: ['sms-status', profile?.email],
     queryFn: () =>
-      request<{ running: boolean; success: number; skipped: number; failed: number }>('sms/status'),
+      request<{ running: boolean; success: number; skipped: number; failed: number; reviews?: unknown[] }>('sms/status'),
     enabled: !!profile && page === 'Home',
     refetchInterval: (q) => (q.state.data?.running ? 5000 : false),
   })
@@ -79,7 +79,8 @@ export default function Index() {
   useEffect(() => {
     if (wasSyncing.current && syncing.data && !syncing.data.running) {
       void ledger.refetch()
-      tell(`SMS sync · ${syncing.data.success} imported · ${syncing.data.failed} failed`)
+      const count = syncing.data.reviews?.length ?? 0
+      tell(`SMS sync · ${syncing.data.success} imported · ${syncing.data.failed} failed${count ? ` · ${count} to review in Sync SMS` : ''}`)
     }
     wasSyncing.current = !!syncing.data?.running
   }, [syncing.data])
@@ -206,7 +207,7 @@ export default function Index() {
         <>
           <Header name={active === 'SMS' ? 'Sync SMS' : active} back={back} />
           {active !== 'Add cash' ? (
-            <Statement initial={active === 'SMS' ? 'SMS' : 'CSV'} profile={profile} done={saved} />
+            <Statement initial={active === 'SMS' ? 'SMS' : 'PDF'} profile={profile} done={saved} />
           ) : (
             <Cash profile={profile} done={saved} />
           )}

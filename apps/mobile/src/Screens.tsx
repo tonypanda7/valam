@@ -48,7 +48,7 @@ export function Preferences({
         set={(voice) => set({ ...settings, voice })}
       />
       <Toggle
-        name="Selected PDFs for Vision extraction"
+        name="Statement PDFs for Sarvam Document AI and 105B labels"
         value={settings.documents}
         set={(documents) => set({ ...settings, documents })}
       />

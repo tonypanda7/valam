@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { current, db } from './accounts'
 import { entries, batches, evidence, rules, banks, members } from './schema'
 import { pdf } from './statement-pdf'
+import { comparePayment } from './reconcile'
 
 export function day(d = new Date()) {
   return new Date(+d + 19800000).toISOString().slice(0, 10)
@@ -19,7 +20,10 @@ function key() {
   let secret = process.env.IMPORT_KEY
   if (!secret && process.env.NODE_ENV !== 'production') {
     if (!existsSync('.local/import-key'))
-      writeFileSync('.local/import-key', randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' })
+      writeFileSync('.local/import-key', randomBytes(32).toString('hex'), {
+        mode: 0o600,
+        flag: 'wx',
+      })
     secret = readFileSync('.local/import-key', 'utf8')
   }
   if (!secret || !/^[a-f0-9]{64}$/i.test(secret)) fail('Configure IMPORT_KEY on the server.')
@@ -28,22 +32,31 @@ function key() {
 function seal(data: string) {
   const iv = randomBytes(12),
     cipher = createCipheriv('aes-256-gcm', key(), iv)
-  return Buffer.concat([iv, cipher.update(data), cipher.final(), cipher.getAuthTag()]).toString('base64')
+  return Buffer.concat([iv, cipher.update(data), cipher.final(), cipher.getAuthTag()]).toString(
+    'base64',
+  )
 }
-function unseal(data: string): Awaited<ReturnType<typeof normalize>> {
+type Records = Awaited<ReturnType<typeof normalize>>
+function unseal<T = Records>(data: string): T {
   const payload = Buffer.from(data, 'base64')
   const cipher = createDecipheriv('aes-256-gcm', key(), payload.subarray(0, 12))
   cipher.setAuthTag(payload.subarray(-16))
-  return JSON.parse(Buffer.concat([cipher.update(payload.subarray(12, -16)), cipher.final()]).toString())
+  return JSON.parse(
+    Buffer.concat([cipher.update(payload.subarray(12, -16)), cipher.final()]).toString(),
+  )
 }
-const request = z.object({
-  kind: z.enum(['CSV', 'PDF']),
-  account: z.string().regex(/^\d{4}$/),
-  data: z.string().min(1).max(7000000),
-  password: z.string().max(100).optional(),
-  confirm: z.boolean().default(false),
-  choices: z.record(z.string(), z.union([z.uuid(), z.literal('new')])).default({}),
-})
+const request = z
+  .object({
+    kind: z.enum(['CSV', 'PDF']),
+    account: z.string().regex(/^\d{4}$/),
+    data: z.string().min(1).max(7000000).default(''),
+    password: z.string().max(100).optional(),
+    preview: z.string().max(2000000).optional(),
+    local: z.boolean().optional(),
+    confirm: z.boolean().default(false),
+    choices: z.record(z.string(), z.union([z.uuid(), z.literal('new')])).default({}),
+  })
+  .refine((v) => v.data || v.preview)
 function cents(value: string) {
   const clean = value.replace(/,/g, '')
   if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(clean)) fail('Invalid statement amount.')
@@ -52,16 +65,21 @@ function cents(value: string) {
 function date(value: string) {
   return z.iso.date().parse(value.replace(/^(\d\d)[/-](\d\d)[/-](\d{4})$/, '$3-$2-$1'))
 }
-export async function normalize({ kind, account, data, password }: z.infer<typeof request>) {
+export async function normalize(
+  { kind, account, data, password }: z.infer<typeof request>,
+  extracted?: string[][],
+) {
   let rows: string[][]
-  if (kind === 'PDF') rows = await pdf(data, password)
+  if (kind === 'PDF') rows = extracted ?? (await pdf(data, password))
   else {
     try {
       rows = parse(data, { trim: true, bom: true, skip_empty_lines: true })
     } catch {
       fail('Malformed CSV.')
     }
-    if (!/^date,description,reference,debit,credit(,balance)?$/i.test(rows.shift()?.join(',') || ''))
+    if (
+      !/^date,description,reference,debit,credit(,balance)?$/i.test(rows.shift()?.join(',') || '')
+    )
       fail('Check CSV headers.')
   }
   if (!rows.length || rows.length > 500) fail('Import 1–500 records at a time.')
@@ -109,6 +127,7 @@ export async function normalize({ kind, account, data, password }: z.infer<typeo
       account,
       reference,
       merchant,
+      narration: undefined as string | undefined,
       paise,
       category,
       balance,
@@ -162,7 +181,9 @@ export class Imports {
         .filter((e) => e.source === 'Statement' && !keep.has(e.id))
         .map((e) => e.id)
       if (orphaned.length)
-        await tx.delete(entries).where(and(eq(entries.memberId, memberId), inArray(entries.id, orphaned)))
+        await tx
+          .delete(entries)
+          .where(and(eq(entries.memberId, memberId), inArray(entries.id, orphaned)))
       for (const row of bankRows) {
         const source = keep.get(row.id)
         if (
@@ -209,10 +230,36 @@ export class Imports {
   }
   @Post()
   async upload(@Headers('authorization') auth: string, @Body() body: unknown) {
-    const { id: memberId } = await current(auth),
+    const { id: memberId, settings } = await current(auth),
       input = request.parse(body)
-    const { account, kind, confirm, choices } = input,
-      records = await normalize(input)
+    const { account, kind, confirm, choices } = input
+    let records: Records
+    let engine: string | undefined
+    let preview: string | undefined
+    if (input.preview) {
+      if (!confirm || kind !== 'PDF') fail('Invalid preview.')
+      try {
+        const saved = unseal<{
+          memberId: string
+          account: string
+          expires: number
+          records: Records
+        }>(input.preview)
+        if (saved.memberId !== memberId || saved.account !== account || saved.expires < Date.now())
+          fail('Expired preview.')
+        records = saved.records.map((r) => ({ ...r, recordedAt: new Date(r.recordedAt) }))
+      } catch {
+        fail('Invalid or expired preview. Choose the PDF again.')
+      }
+    } else if (kind === 'PDF' && settings.documents && !input.local) {
+      if (confirm) fail('Review the Sarvam preview before confirming.')
+      const { readStatement, labelStatement } = await import('./statement-ai.js')
+      const result = await readStatement(input.data, input.password)
+      records = await normalize(input, result.rows)
+      const labelled = await labelStatement(records)
+      engine = `${result.engine} · Sarvam 105B labelled ${labelled}/${records.length}`
+      preview = seal(JSON.stringify({ memberId, account, expires: Date.now() + 3600000, records }))
+    } else records = await normalize(input)
     return db.transaction(async (tx) => {
       await lock(tx, memberId)
       const old = await tx
@@ -221,7 +268,7 @@ export class Imports {
         .where(
           and(
             eq(entries.memberId, memberId),
-            sql`(${entries.account}=${account} or (${entries.account} is null and ${entries.source}='Statement' and ${entries.sourceKey} like ${account + ':%'}))`,
+            sql`(${entries.account}=${account} or (${entries.account}='0000' and ${entries.source}='SMS') or (${entries.account} is null and ${entries.source}='Statement' and ${entries.sourceKey} like ${account + ':%'}))`,
           ),
         )
       const sources = await tx.select().from(evidence).where(eq(evidence.memberId, memberId))
@@ -236,37 +283,53 @@ export class Imports {
         if (s.kind !== 'SMS') sameKind.add(entry.id)
       }
       const used = new Set<string>()
+      const alerts = old.filter((e) => e.source === 'SMS' && !sameKind.has(e.id))
+      const automatic = new Map<string, string>()
+      const counts = new Map<string, number>()
+      for (const row of records) {
+        if (byKey.has(row.sourceKey)) continue
+        const strong = alerts.filter((e) => comparePayment(row, e) === 'exact')
+        if (strong.length === 1) automatic.set(row.reference, strong[0].id)
+        for (const e of strong) counts.set(e.id, (counts.get(e.id) ?? 0) + 1)
+      }
+      const reserved = new Set([...automatic.values()].filter((id) => counts.get(id) === 1))
       const rows = records.map((row) => {
         row.category =
           categories.find(
             (c) =>
               c.merchant === row.merchant.toLowerCase() ||
+              c.merchant.toLowerCase() ===
+                counterparty(row.narration ?? row.merchant).toLowerCase() ||
               c.merchant.toLowerCase() === counterparty(row.merchant).toLowerCase(),
           )?.category ?? row.category
         const exact = byKey.get(row.sourceKey)
         if (
           exact &&
-          (exact.paise !== row.paise || Math.abs(+exact.recordedAt - +row.recordedAt) > 86400000)
+          (exact.paise !== row.paise ||
+            Math.abs(+exact.recordedAt - +row.recordedAt) > (exact.smsId ? 8 : 1) * 86400000)
         )
           fail('Reference conflict: ' + row.reference)
-        const candidates = exact
+        const auto = automatic.get(row.reference)
+        const confirmed = exact ?? (auto && reserved.has(auto) ? byId.get(auto) : undefined)
+        const candidates = confirmed
           ? []
-          : old.filter(
-              (e) =>
-                e.source !== row.source &&
-                e.paise === row.paise &&
-                Math.abs(+e.recordedAt - +row.recordedAt) <= 86400000 &&
-                !sameKind.has(e.id),
-            )
+          : alerts
+              .filter((e) => !reserved.has(e.id) && comparePayment(row, e))
+              .sort(
+                (a, b) =>
+                  Math.abs(+a.recordedAt - +row.recordedAt) -
+                  Math.abs(+b.recordedAt - +row.recordedAt),
+              )
         const choice = choices[row.reference]
-        const match = exact ?? candidates.find((e) => e.id === choice)
+        const match = confirmed ?? candidates.find((e) => e.id === choice)
+        if (confirm && choice && choice !== 'new' && !match) fail('Matches changed. Preview again.')
         if (confirm && candidates.length && !match && choice !== 'new')
           fail('Review possible matches before confirming.')
         if (match && used.has(match.id)) fail('Cannot match two rows to one payment.')
         if (match) used.add(match.id)
         return { ...row, match: match?.id, candidates }
       })
-      if (!confirm) return { rows }
+      if (!confirm) return { rows, engine, preview }
       const last = day(records.at(-1)!.recordedAt),
         balance = records.at(-1)!.balance
       const added = rows.length - used.size
@@ -286,7 +349,7 @@ export class Imports {
           confirmedAt: new Date(),
         })
         .returning({ id: batches.id })
-      for (const { match, candidates, balance, ...row } of rows) {
+      for (const { match, candidates, balance, narration, ...row } of rows) {
         let entryId = match
         if (!entryId)
           entryId = (
@@ -295,7 +358,7 @@ export class Imports {
               .values({ ...row, memberId })
               .returning({ id: entries.id })
           )[0].id
-        else if (!byId.get(entryId)?.account)
+        else if (!byId.get(entryId)?.account || byId.get(entryId)?.account === '0000')
           await tx
             .update(entries)
             .set({ account, reference: row.reference })
@@ -314,7 +377,10 @@ export class Imports {
             setWhere: sql`${banks.asOf} is null or ${banks.asOf} <= ${last}`,
           })
       else
-        await tx.insert(banks).values({ memberId, suffix: account, name: 'Bank' }).onConflictDoNothing()
+        await tx
+          .insert(banks)
+          .values({ memberId, suffix: account, name: 'Bank' })
+          .onConflictDoNothing()
       return { added, existing: used.size }
     })
   }

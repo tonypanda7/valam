@@ -4,6 +4,8 @@ import { current } from '../accounts'
 import { jobs } from './events'
 import { syncSmsForUser } from './smsSyncService'
 import { fail } from '../imports'
+import { resolveAlert, reviews } from './review'
+import { classifyTransaction } from './classificationServices'
 
 const input = z.object({
   messages: z
@@ -21,11 +23,22 @@ const input = z.object({
 
 @Controller('sms')
 export class Sms {
+  @Post('resolve')
+  async resolve(@Headers('authorization') auth: string, @Body() body: unknown) {
+    const { id } = await current(auth)
+    const alert = z
+      .object({ id: z.uuid(), choice: z.union([z.uuid(), z.literal('new')]) })
+      .parse(body)
+    const saved = await resolveAlert(id, alert.id, alert.choice)
+    if (typeof saved !== 'string') await classifyTransaction(id, saved.id, saved.description)
+    return { ok: true }
+  }
   @Get('status')
   async status(@Headers('authorization') auth: string) {
     const { id } = await current(auth)
     return {
       ...(jobs.get(id) ?? { running: false, success: 0, skipped: 0, failed: 0 }),
+      reviews: await reviews(id),
     }
   }
   @Post('sync')
