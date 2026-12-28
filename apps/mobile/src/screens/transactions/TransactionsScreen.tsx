@@ -2,6 +2,7 @@ import React, { useContext, useState, useCallback } from 'react'
 import { View, TextInput, FlatList, Alert, ActivityIndicator } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect } from '@react-navigation/native'
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { Action, Backdrop, Heading, Label, LedgerView, layout } from '../../components/Design'
 import { transactionAPI } from '../../services/api'
 import { useAuth } from '../../hooks/useauth'
@@ -126,6 +127,7 @@ export default function TransactionsScreen() {
     <SafeAreaView style={{ flex: 1 }} edges={['top']}>
       <Backdrop />
       <FlatList
+        renderScrollComponent={(props) => <KeyboardAwareScrollView {...props} bottomOffset={24} />}
         data={visible}
         keyExtractor={(item) => item.id}
         refreshing={loading && page === 1}

@@ -82,7 +82,7 @@ export const transactionAPI = {
     amount: number
     description: string
     category: string
-    note: string
+    note?: string
   }) =>
     save('cash', {
       account: d.bankAccountId === 'cash' ? undefined : d.bankAccountId,

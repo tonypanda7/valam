@@ -10,7 +10,8 @@ import {
 } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
-import { View, Pressable, Platform, StatusBar, KeyboardAvoidingView } from 'react-native'
+import { View, Pressable, Platform, StatusBar } from 'react-native'
+import { useKeyboardState } from 'react-native-keyboard-controller'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { createNavigationContainerRef, StackActions } from '@react-navigation/native'
 import { Heading, Backdrop, Icon, Label, layout, LedgerView } from '../components/Design'
@@ -44,6 +45,8 @@ const TAB_ITEMS = [
 export function Dock({ current, open }: { current?: string; open: (route: string) => void }) {
   const { colors, dark } = useTheme()
   const insets = useSafeAreaInsets()
+  const typing = useKeyboardState((state) => state.isVisible)
+  if (typing) return null
   const web = Platform.OS === 'web'
   return (
     <View

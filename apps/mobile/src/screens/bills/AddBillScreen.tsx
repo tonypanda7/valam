@@ -5,13 +5,11 @@ import {
   StyleSheet,
   TextInput,
   TouchableOpacity,
-  ScrollView,
   Alert,
   ActivityIndicator,
   Modal,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native'
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { billAPI } from '../../services/api'
 import { useTheme } from '../../theme/ThemeContext'
 import { fonts } from '../../theme/color'
@@ -117,11 +115,9 @@ export default function AddBillScreen({ navigation }: any) {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: 'transparent' }}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
-      <ScrollView
+    <View style={{ flex: 1 }}>
+      <KeyboardAwareScrollView
+        bottomOffset={24}
         style={styles.container}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
@@ -274,8 +270,8 @@ export default function AddBillScreen({ navigation }: any) {
             </TouchableOpacity>
           </TouchableOpacity>
         </Modal>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAwareScrollView>
+    </View>
   )
 }
 

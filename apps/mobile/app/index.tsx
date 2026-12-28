@@ -3,12 +3,11 @@ import { useState, useEffect, useRef } from 'react'
 import {
   View,
   Modal,
-  ScrollView,
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   BackHandler,
 } from 'react-native'
+import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller'
 import { Clock, FileUp, Plus, LogOut } from 'lucide-react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { SessionContext } from '../src/hooks/useauth'
@@ -53,7 +52,7 @@ export default function Index() {
     go('Entry')
   }
   const [notice, tell] = useState('')
-  const scroll = useRef<ScrollView>(null)
+  const scroll = useRef<KeyboardAwareScrollViewRef>(null)
   const user = useQuery({
     queryKey: ['profile'],
     queryFn: async () => ((await readToken()) ? request<Profile>('account') : null),
@@ -274,10 +273,11 @@ export default function Index() {
     )
   }
   const panel = (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <View style={{ flex: 1 }}>
       <Backdrop />
-      <ScrollView
+      <KeyboardAwareScrollView
         ref={scroll}
+        bottomOffset={24}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
@@ -296,8 +296,8 @@ export default function Index() {
           <Header name={active === 'Search' ? 'Search & filters' : active} back={back} />
         )}
         {render()}
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAwareScrollView>
+    </View>
   )
   if (!profile?.onboardedAt) return <SafeAreaView style={{ flex: 1 }}>{panel}</SafeAreaView>
   return (

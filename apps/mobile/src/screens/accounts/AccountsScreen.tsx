@@ -1,5 +1,6 @@
 import React, { useState, useCallback } from 'react'
 import { View, FlatList, Alert, ActivityIndicator } from 'react-native'
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useFocusEffect } from '@react-navigation/native'
 import { bankAPI } from '../../services/api'
 import BankAccountCard from '../../components/BankAccountCard'
@@ -69,6 +70,7 @@ export default function AccountsScreen() {
   if (loading && !accounts.length) return <ActivityIndicator color={colors.primary} />
   return (
     <FlatList
+      renderScrollComponent={(props) => <KeyboardAwareScrollView {...props} bottomOffset={24} />}
       keyboardShouldPersistTaps="handled"
       data={accounts}
       keyExtractor={(item) => item.id}

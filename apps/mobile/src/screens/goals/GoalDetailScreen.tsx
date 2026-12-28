@@ -3,15 +3,13 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   Alert,
   ActivityIndicator,
   FlatList,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native'
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useFocusEffect } from '@react-navigation/native'
 import { goalAPI } from '../../services/api'
 import AmountText from '../../components/AmountText'
@@ -113,11 +111,9 @@ export default function GoalDetailScreen({ route, navigation }: any) {
   const progress = insights.progressPct ?? 0
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: 'transparent' }}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
-      <ScrollView
+    <View style={{ flex: 1 }}>
+      <KeyboardAwareScrollView
+        bottomOffset={24}
         style={styles.container}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
@@ -243,8 +239,8 @@ export default function GoalDetailScreen({ route, navigation }: any) {
         <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete}>
           <Text style={styles.deleteBtnText}>Delete goal</Text>
         </TouchableOpacity>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAwareScrollView>
+    </View>
   )
 }
 

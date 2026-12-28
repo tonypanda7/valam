@@ -1,6 +1,5 @@
 import React from 'react'
 import {
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -8,6 +7,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native'
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTheme } from '../theme/ThemeContext'
 import { Label, layout } from './Design'
@@ -21,7 +21,8 @@ export function Sheet({ title, onClose, muted, children }: Props) {
   return (
     <Modal visible transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={onClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
+        automaticOffset
         style={{ flex: 1, alignItems: 'center', backgroundColor: 'rgba(8,20,50,.4)' }}
       >
         <Pressable accessibilityLabel="Dismiss" style={StyleSheet.absoluteFill} onPress={onClose} />
