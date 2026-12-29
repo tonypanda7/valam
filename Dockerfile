@@ -27,5 +27,5 @@ ENV NODE_ENV=production EXPO_NO_DOTENV=1 EXPO_PUBLIC_API_URL=/api CI=1
 RUN npx expo export --platform web --max-workers 2
 
 FROM caddy:2.11-alpine AS web
-COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY deploy/Caddyfile deploy/Caddyfile.tunnel deploy/routes.caddy /etc/caddy/
 COPY --from=web-build /app/apps/mobile/dist /srv

@@ -1,0 +1,27 @@
+services:
+  web:
+    ports: !reset []
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.tunnel", "--adapter", "caddyfile"]
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    command: ["tunnel", "--no-autoupdate", "run"]
+    network_mode: service:web
+    depends_on:
+      web:
+        condition: service_started
+        restart: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?Set the Cloudflare Tunnel token in the VM .env}
+      GOMEMLIMIT: 192MiB
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"

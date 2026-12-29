@@ -102,7 +102,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
             }
 
             // A bank fallback is not a merchant to classify or remember.
-            if (payee)
+            if (payee) {
               classifications.push(
                 classifyTransaction(
                   userId,
@@ -111,6 +111,8 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                   sms.smsBody,
                 ).catch(() => console.warn('[SmsSync] Classification failed')),
               )
+              if (classifications.length >= 4) await Promise.all(classifications.splice(0))
+            }
 
             io.to(userId).emit('new_transaction', { transaction: savedTransaction })
             result.success++

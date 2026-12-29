@@ -2,6 +2,8 @@
 **
 !Dockerfile
 !deploy/Caddyfile
+!deploy/Caddyfile.tunnel
+!deploy/routes.caddy
 !apps/api/package*.json
 !apps/api/tsconfig.json
 !apps/api/src/**/*.ts

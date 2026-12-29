@@ -13,6 +13,7 @@ import {
 import { and, eq, gt } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import { members, sessions } from './schema'
@@ -40,13 +41,25 @@ function sessionKey(auth?: string) {
   if (!auth?.startsWith('Bearer ')) throw new UnauthorizedException()
   return digest(auth.slice(7))
 }
-export async function current(auth: string) {
+async function lookup(key: string) {
   const [user] = await db
     .select(fields)
     .from(sessions)
     .innerJoin(members, eq(sessions.memberId, members.id))
-    .where(and(eq(sessions.digest, sessionKey(auth)), gt(sessions.expiresAt, new Date())))
+    .where(and(eq(sessions.digest, key), gt(sessions.expiresAt, new Date())))
   if (!user) throw new UnauthorizedException()
+  return user
+}
+
+// Authenticate before accepting uploads, then reuse that lookup only in this request.
+type Session = { key: string; user: Awaited<ReturnType<typeof lookup>> }
+export const requestSession = new AsyncLocalStorage<Partial<Session>>()
+export async function current(auth: string) {
+  const key = sessionKey(auth)
+  const session = requestSession.getStore()
+  if (session?.key === key && session.user) return session.user
+  const user = await lookup(key)
+  if (session) Object.assign(session, { key, user })
   return user
 }
 async function signIn(memberId: string) {
@@ -91,7 +104,11 @@ export class Accounts {
     await db.transaction(async (tx) => {
       const [user] = await tx
         .update(members)
-        .set({ resetDigest: null, resetExpires: null, passwordHash: `${salt}:${key.toString('hex')}` })
+        .set({
+          resetDigest: null,
+          resetExpires: null,
+          passwordHash: `${salt}:${key.toString('hex')}`,
+        })
         .where(
           and(
             eq(members.email, email),

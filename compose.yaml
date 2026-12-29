@@ -7,8 +7,11 @@ x-logging: &logging
 services:
   db:
     image: postgres:17-bookworm
+    mem_limit: 1g
+    pids_limit: 160
+    cpus: 1.0
     logging: *logging
-    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse", "-c", "idle_in_transaction_session_timeout=60s", "-c", "statement_timeout=45s"]
     restart: unless-stopped
     environment:
       POSTGRES_DB: valam
@@ -25,6 +28,9 @@ services:
       retries: 20
 
   api:
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 128
     logging: *logging
     build:
       context: .
@@ -32,12 +38,13 @@ services:
     restart: unless-stopped
     init: true
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: ["/tmp:size=64m,noexec,nosuid"]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     environment:
       DATABASE_URL: postgres://valam:${VALAM_DB_PASSWORD:?Run deploy/init.sh}@db:5432/valam
       TRUST_PROXY: "1"
+      NODE_OPTIONS: "--max-old-space-size=896"
       IMPORT_KEY: ${IMPORT_KEY:?Run deploy/init.sh}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       ASK_MODEL: ${ASK_MODEL:-sarvam-105b}
@@ -56,6 +63,9 @@ services:
       retries: 4
 
   web:
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
     logging: *logging
     build:
       context: .
@@ -63,6 +73,7 @@ services:
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN:?Run deploy/init.sh}
+      GOMEMLIMIT: 192MiB
     networks: [frontend]
     ports:
       - "80:80"

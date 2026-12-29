@@ -14,7 +14,7 @@ import { Imports } from './imports'
 import { Finance } from './finance'
 import { BaseExceptionFilter, NestFactory } from '@nestjs/core'
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify'
-import rateLimit from '@fastify/rate-limit'
+import { DocumentCapacity, secure } from './security'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { Accounts, db } from './accounts'
 import { Ledger } from './ledger'
@@ -67,7 +67,7 @@ class Valam {
   }
 }
 
-async function listen() {
+export async function createApp() {
   if (!process.env.DATABASE_URL)
     throw Error('Set DATABASE_URL or run npm run dev from the repository root.')
   const production = process.env.NODE_ENV === 'production'
@@ -75,13 +75,15 @@ async function listen() {
     throw Error('Set IMPORT_KEY to a persistent 32-byte key encoded as 64 hex characters.')
   if (production && !!process.env.SMTP_URL !== !!process.env.MAIL_FROM)
     throw Error('Configure both SMTP_URL and MAIL_FROM for email recovery.')
-  const port = Number(process.env.PORT || 3200)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid PORT.')
-  await migrate(db, { migrationsFolder: './migrations' })
+  await migrate(db, { migrationsFolder: `${__dirname}/../migrations` })
   const api = await NestFactory.create<NestFastifyApplication>(
     Valam,
     new FastifyAdapter({
-      bodyLimit: 8000000,
+      bodyLimit: 64 * 1024,
+      requestTimeout: 60_000,
+      handlerTimeout: 115_000,
+      connectionTimeout: 120_000,
+      keepAliveTimeout: 10_000,
       // Only the private Compose service sits one hop behind Caddy.
       trustProxy: process.env.TRUST_PROXY === '1' ? (_, hop) => hop === 0 : false,
     }),
@@ -92,17 +94,20 @@ async function listen() {
   // The production browser uses the same origin through /api.
   if (!production) api.enableCors({ origin: ['http://localhost:8082', 'http://127.0.0.1:8082'] })
   api.enableShutdownHooks()
-  if (production) api.useGlobalFilters(new ProductionErrors(api.getHttpAdapter()))
+  if (production) {
+    api.useGlobalFilters(new ProductionErrors(api.getHttpAdapter()))
+    api.useGlobalInterceptors(new DocumentCapacity())
+  }
   api.useGlobalFilters(new Validation())
-  await api.register(rateLimit, {
-    timeWindow: 60000,
-    keyGenerator: (req) =>
-      production && req.method === 'POST' && req.routeOptions.url?.startsWith('/account/')
-        ? `auth:${req.ip}`
-        : req.ip,
-    max: (_, key) => (key.startsWith('auth:') ? 10 : 100),
-  })
+  await secure(api.getHttpAdapter().getInstance(), production)
+  return api
+}
+
+async function listen() {
+  const port = Number(process.env.PORT || 3200)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid PORT.')
+  const api = await createApp()
   await api.listen(port, process.env.HOST || '127.0.0.1')
   console.log(`Valam API ready on port ${port}`)
 }
-void listen()
+if (require.main === module) void listen()
