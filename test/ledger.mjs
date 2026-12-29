@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { isBankAlert } from '../apps/api/dist/sms/filter.js'
@@ -9,6 +9,9 @@ import { smsUpload } from '../apps/api/dist/sms/upload.js'
 const require = createRequire(import.meta.url)
 const password = readFileSync(new URL('../apps/api/.local/key', import.meta.url), 'utf8')
 process.env.DATABASE_URL = `postgres://ledger:${password}@127.0.0.1:55440/postgres`
+process.env.IMPORT_KEY = randomBytes(32).toString('hex')
+delete process.env.SARVAM_API_KEY
+const { createApp } = require('../apps/api/dist/main.js')
 const { db } = require('../apps/api/dist/accounts.js')
 const { syncSmsForUser, isSMS } = require('../apps/api/dist/sms/smsSyncService.js')
 const finance = require('../apps/api/dist/finance.js')
@@ -121,7 +124,7 @@ finance.sarvam = async (_path, req) => {
     choices: [
       {
         message: {
-          content: JSON.stringify({ names: ['WEB', 'TN Pollachi', 'Green Café', 'No Real Noida'] }),
+          content: JSON.stringify({ names: ['WEB', 'TN Pollachi', 'Green Café'] }),
         },
       },
     ],
@@ -136,14 +139,14 @@ const names = await payeeNames([
   'norealNOIDA',
   'WEB',
 ])
-assert.deepEqual(sentNames, ['WEB', 'TN POLLACHI', 'GREEN CAFE NOIDA', 'norealNOIDA'])
+assert.deepEqual(sentNames, ['WEB', 'TN POLLACHI', 'GREEN CAFE NOIDA'])
 assert.deepEqual(names, [
   'WEB',
   undefined,
   'TN Pollachi',
   'D KUMAR',
   'Green Café',
-  'No Real Noida',
+  'norealNOIDA',
   'WEB',
 ])
 assert.equal(
@@ -270,21 +273,23 @@ finance.sarvam = async (path, request) => {
     : { category: 'FOOD', confidence: 0.99 }
   return { choices: [{ message: { content: JSON.stringify(result) } }] }
 }
+// Never share a rate-limit bucket or a live Sarvam key with interactive clients.
+const app = await createApp()
+const server = app.getHttpAdapter().getInstance()
 const tokens = []
 async function call(path, body, token = tokens[0], method = body ? 'POST' : 'GET') {
-  const r = await fetch('http://127.0.0.1:3200/' + path, {
+  const r = await server.inject({
+    url: '/' + path,
     method,
-    headers: {
-      authorization: 'Bearer ' + token,
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: JSON.stringify(body),
+    headers: { authorization: 'Bearer ' + token },
+    payload: body,
   })
-  const result = await r.json()
-  if (!r.ok) throw Error(`${r.status} ${result.message}`)
+  const result = r.json()
+  if (r.statusCode >= 400) throw Error(`${r.statusCode} ${result.message}`)
   return result
 }
 try {
+  await app.init()
   for (let i = 0; i < 2; i++)
     tokens.push(
       (
@@ -723,6 +728,9 @@ try {
   )
 } finally {
   const { Accounts } = require('../apps/api/dist/accounts.js')
-  for (const token of tokens) await new Accounts().erase('Bearer ' + token)
-  await db.$client.end()
+  try {
+    for (const token of tokens) await new Accounts().erase('Bearer ' + token)
+  } finally {
+    await app.close()
+  }
 }

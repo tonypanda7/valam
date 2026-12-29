@@ -8,7 +8,7 @@
     "apk:usb": "bash apps/mobile/scripts/usb-apk.sh",
     "apk:release": "bash apps/mobile/scripts/release-apk.sh",
     "install:usb": "bash apps/mobile/scripts/install-usb.sh",
-    "test": "node test/ledger.mjs && node test/ask.mjs && node test/security.mjs",
+    "test": "node test/languages.mjs && node test/dictate.mjs && node test/prism.mjs && node test/ledger.mjs && node test/ask.mjs && node test/security.mjs",
     "check": "npm run build --prefix apps/api && npm run check --prefix apps/mobile"
   }
 }

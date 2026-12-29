@@ -2,12 +2,15 @@ import React, { useState, useEffect } from 'react'
 import { View, TextInput, Pressable, Alert, ActivityIndicator, Keyboard } from 'react-native'
 import { KeyboardAvoidingView, useKeyboardState } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { Mic, Square } from 'lucide-react-native'
+import { useAuth } from '../../hooks/useauth'
+import { dictatedEntry, useVoice } from '../../Tools'
 import { bankAPI, transactionAPI } from '../../services/api'
 import { useTheme } from '../../theme/ThemeContext'
 import { Label, Pills, layout } from '../../components/Design'
 import { Sheet } from '../../components/Sheet'
 import { BLUE, YELLOW, fonts } from '../../theme/color'
-import { Button } from '../../ui'
+import { Button, Note } from '../../ui'
 import { signed } from '../../data'
 const CATEGORIES = [
   { label: 'Food', value: 'FOOD' },
@@ -24,6 +27,7 @@ const CATEGORIES = [
 
 export default function AddTransactionScreen({ navigation, route }: any) {
   const { colors } = useTheme()
+  const { user } = useAuth()
   const { bottom } = useSafeAreaInsets()
   const typing = useKeyboardState((state) => state.isVisible)
   // Use the space below the navigation header, after the keyboard inset.
@@ -41,6 +45,11 @@ export default function AddTransactionScreen({ navigation, route }: any) {
   const [type, setType] = useState<'EXPENSE' | 'INCOME' | 'TRANSFER'>('EXPENSE')
   const [bankAccountId, setBankAccountId] = useState('')
   const [category, setCategory] = useState('OTHER')
+  const voice = useVoice((text) => {
+    const entry = dictatedEntry(text)
+    if (entry.amount) setAmount(entry.amount)
+    if (entry.merchant) setDescription(entry.merchant)
+  }, 'cash')
 
   useEffect(() => {
     const fetchAccounts = async () => {
@@ -233,15 +242,39 @@ export default function AddTransactionScreen({ navigation, route }: any) {
             />
           </View>
         </View>
-        <TextInput
-          style={input}
-          accessibilityLabel="Description"
-          placeholderTextColor={colors.mutedForeground}
-          placeholder="What was it for?"
-          value={description}
-          onChangeText={setDescription}
-          returnKeyType="done"
-        />
+        <View style={layout.row}>
+          <TextInput
+            style={[...input, { flex: 1 }]}
+            accessibilityLabel="Description"
+            placeholderTextColor={colors.mutedForeground}
+            placeholder="What was it for?"
+            value={description}
+            onChangeText={setDescription}
+            returnKeyType="done"
+          />
+          {user.settings.voice && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={voice.live ? 'Finish recording' : 'Dictate entry'}
+              accessibilityState={{ busy: voice.pending }}
+              disabled={loading || voice.pending}
+              onPress={() => {
+                Keyboard.dismiss()
+                void voice.toggle()
+              }}
+              style={[layout.button, { backgroundColor: voice.live ? YELLOW : colors.muted }]}
+            >
+              {voice.pending ? (
+                <ActivityIndicator color={colors.foreground} />
+              ) : voice.live ? (
+                <Square size={16} color={BLUE} fill={BLUE} />
+              ) : (
+                <Mic size={20} color={colors.foreground} />
+              )}
+            </Pressable>
+          )}
+        </View>
+        {user.settings.voice && !!voice.error && <Note value={voice.error} />}
         {(!height || height >= 220) && (
           <View style={layout.row}>
             {shortcuts.map((cat) => (
@@ -346,7 +379,7 @@ export default function AddTransactionScreen({ navigation, route }: any) {
         <Button
           label={loading ? 'Saving…' : 'Save entry'}
           action={handleSubmit}
-          disabled={loading || !accounts.length}
+          disabled={loading || !accounts.length || voice.live || voice.pending}
         />
       </View>
     </KeyboardAvoidingView>

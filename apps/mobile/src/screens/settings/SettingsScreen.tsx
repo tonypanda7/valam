@@ -1,3 +1,4 @@
+import { languages, locale } from '../../../../api/src/shared/languages'
 import { Textile } from '../../components/Art'
 import React, { useState, useContext, useCallback } from 'react'
 import { View, ScrollView, Pressable, Alert, Platform, Switch } from 'react-native'
@@ -145,11 +146,7 @@ export default function SettingsScreen({ navigation }: any) {
           icon="ask"
           label="Answer language"
           trailing="⌄"
-          value={
-            ({ 'en-IN': 'English', 'ta-IN': 'தமிழ்', 'hi-IN': 'हिन्दी' } as Record<string, string>)[
-              user.settings.language
-            ] ?? user.settings.language
-          }
+          value={languages[locale(user.settings.language)][0]}
           onPress={() => tools('Profile')}
         />
         <View style={[layout.row, { minHeight: 57, gap: 14 }]}>

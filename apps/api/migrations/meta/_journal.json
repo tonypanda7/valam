@@ -57,6 +57,13 @@
       "when": 1798375163871,
       "tag": "0007_ask_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798558938984,
+      "tag": "0008_ask_translation",
+      "breakpoints": true
     }
   ]
 }

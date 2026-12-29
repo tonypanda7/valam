@@ -6,6 +6,7 @@ import { Landmark, ReceiptText } from 'lucide-react-native'
 import { Entry, Goal, money, paise, Profile, request, signed, Summary } from './data'
 import { Button, Field, Item, Link, Note, T, useUI } from './ui'
 import { Choices, useTask } from './Tools'
+import { languages, locale, languageCodes, needsTranslation } from '../../api/src/shared/languages'
 import { bankNames, bankNameFor } from '../../api/src/sms/banks'
 
 type Data = { data: Summary }
@@ -35,18 +36,21 @@ export function Preferences({
     <>
       <T style={s.bold}>Answer language</T>
       <Choices
-        items={['en-IN', 'ta-IN', 'hi-IN']}
-        value={settings.language}
-        set={(language) => set({ ...settings, language })}
+        items={languageCodes.map((code) => languages[code][0])}
+        value={languages[locale(settings.language)][0]}
+        set={(name) => set({ ...settings, language: languageCodes.find((code) => languages[code][0] === name)! })}
       />
+      {needsTranslation(locale(settings.language)) && (
+        <T style={s.sub}>Ask uses Sarvam Translate for free-form questions and replies. With AI off, use the two local starter questions or ask in English.</T>
+      )}
       <T style={s.sub}>Optional Sarvam services · choose what you share</T>
       <Toggle
-        name="Questions for AI search"
+        name="AI search, translation and category suggestions"
         value={settings.ai}
         set={(ai) => set({ ...settings, ai })}
       />
       <Toggle
-        name="Voice recordings and spoken totals"
+        name="Voice, cash dictation and spoken totals"
         value={settings.voice}
         set={(voice) => set({ ...settings, voice })}
       />

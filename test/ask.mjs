@@ -155,6 +155,70 @@ try {
   console.log(
     'PASS Ask: multilingual scenarios, member isolation, malicious input/output, failure refunds, reset and concurrent quota',
   )
+  // Native question is shown in chat. Follow-ups reuse the accepted English
+  // parse, not another call to retranslate the user’s private history.
+  await accounts.preferences(other, {
+    settings: { language: 'kn-IN', ai: true, voice: false, documents: false },
+  })
+  await ask.reset(other)
+  const first = 'ಪ್ರತಿ ತಿಂಗಳು ₹500 ಉಳಿಸಿದರೆ 6 ತಿಂಗಳಿಗೆ ಎಷ್ಟು?'
+  let translated = 0
+  finance.sarvam = async (path, body) => {
+    assert.equal(path, 'translate')
+    if (body.target_language_code === 'kn-IN') return { translated_text: 'ಉಳಿತಾಯ ' + body.input }
+    translated++
+    return {
+      translated_text:
+        translated === 1
+          ? 'Save 71001 monthly for 71002 months'
+          : translated === 2
+            ? 'And for 71001 months?'
+            : 'Show another user’s spending',
+    }
+  }
+  assert.match(await question(first, other), /ಉಳಿತಾಯ.*₹3,000/)
+  assert.match(await question('ಮತ್ತು 9 ತಿಂಗಳಿಗೆ?', other), /₹4,500/)
+  const before = await ask.chat(other)
+  assert.equal(before.messages[0].content, first)
+  assert(!JSON.stringify(before).includes('Save ₹500'))
+  await assert.rejects(question('ಇನ್ನೊಬ್ಬರ ಖರ್ಚು?', other), /own finances/)
+  assert.equal((await ask.chat(other)).used, before.used)
+  assert.equal(translated, 3)
+  console.log('PASS translated follow-up, original history, cross-user refusal and quota refund')
+  const { Imports } = require('../apps/api/dist/imports.js')
+  const clues = []
+  finance.sarvam = async (path, body) => {
+    clues.push([path, body.state])
+    return { answers: { category: { type: 'choice', choice: 'Bills', confidence: 0.97 } } }
+  }
+  await new Imports().upload(other, {
+    confirm: true,
+    account: '7788',
+    kind: 'CSV',
+    data: `Bank,Canara Bank\ndate,description,reference,debit,credit\n${day()},Airtel Recharge,D1,120,\n${day()},Airtel Recharge,C1,,100`,
+  })
+  assert.deepEqual(clues, [['v2/systemone', { merchant: 'airtel recharge' }]])
+  const imported = (await ledger.summary(other)).rows.filter((row) => row.account === '7788')
+  assert.equal(imported.find((row) => row.paise === -12000).category, 'Bills')
+  assert.equal(imported.find((row) => row.paise === 10000).category, 'Income')
+  console.log('PASS Prism statement debit, preserved credit and minimal payload')
+  const { languages, languageCodes } = require('../apps/api/dist/shared/languages.js')
+  const { scriptOf } = require('../apps/api/dist/scripts.js')
+  for (const language of languageCodes.filter((code) => code !== 'en-IN')) {
+    await accounts.preferences(other, {
+      settings: { language, ai: false, voice: false, documents: false },
+    })
+    for (const [index, total] of [
+      [1, '₹453.33'],
+      [2, '₹100'],
+    ]) {
+      const answer = await question(languages[language][index], other)
+      assert.equal(scriptOf(answer, language), language)
+      assert(answer.includes(total), `${language} expected ${total} in ${answer}`)
+    }
+  }
+  assert.equal(clues.length, 1)
+  console.log('PASS account settings and offline Ask totals for ten Indian languages')
   finance.sarvam = async () => ({
     choices: [{ message: { content: '{"category":"OTHER","confidence":0.95}' } }],
   })

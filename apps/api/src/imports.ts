@@ -14,6 +14,8 @@ import { resolveBank } from './bank-accounts'
 import { noteCategory, statementDetails } from './statement-details'
 import { dictionaryCategory, merchantCategory } from './merchant-category'
 import { extractIdentifier } from './sms/classificationServices'
+import { prismBatch, labelStatement } from './prism'
+import { sarvam } from './finance'
 
 export function day(d = new Date()) {
   return new Date(+d + 19800000).toISOString().slice(0, 10)
@@ -41,7 +43,24 @@ function seal(data: string) {
     'base64',
   )
 }
-type Records = Awaited<ReturnType<typeof normalize>>
+type Records = (Awaited<ReturnType<typeof normalize>>[number] & {
+  classification?: NonNullable<typeof entries.$inferSelect.classification>
+})[]
+function categoryHistory(row: Records[number], categories: (typeof rules.$inferSelect)[]) {
+  const identifier = extractIdentifier(row.payee)
+  const names = new Set([
+    row.merchant.toLowerCase(),
+    row.payee.toLowerCase(),
+    counterparty(row.narration ?? row.merchant).toLowerCase(),
+    counterparty(row.merchant).toLowerCase(),
+  ])
+  const matches = categories.filter(
+    (c) =>
+      (row.paise < 0 && identifier && c.merchant === identifier) ||
+      names.has(c.merchant.toLowerCase()),
+  )
+  return matches.find((c) => c.origin === 'MANUAL') ?? matches.find((c) => c.origin !== 'RULE')
+}
 function unseal<T = Records>(data: string): T {
   const payload = Buffer.from(data, 'base64')
   const cipher = createDecipheriv('aes-256-gcm', key(), payload.subarray(0, 12))
@@ -353,15 +372,21 @@ export class Imports {
         .where(and(eq(banks.memberId, memberId), eq(banks.suffix, account)))
       const allowAI = settings.documents && !input.local
       // Use only the counterparty printed on this row, even when abbreviated.
-      const named = records.filter((r) => r.payee)
+      const unresolved = records.filter((r) => r.paise < 0 && r.category === 'Other')
       for (const row of records)
         if (!row.payee) row.payee = identity.bank ?? bank?.name ?? `Bank ••${account}`
-      if (scanned) {
-        const { labelStatement } = await import('./statement-ai.js')
-        const labelled = await labelStatement(named.filter((r) => r.category === 'Other'))
-        engine = `Sarvam Document AI fallback · Sarvam 105B categorized ${labelled}/${records.length}`
+      if (scanned) engine = 'Sarvam Document AI fallback'
+      const suggest = settings.ai && !input.local
+      if (suggest && unresolved.length) {
+        // Resolve outside the transaction; recheck mappings under the member lock below.
+        const categories = await db.select().from(rules).where(eq(rules.memberId, memberId))
+        const labelled = await labelStatement(unresolved, prismBatch(suggest, sarvam), (row) =>
+          Boolean(categoryHistory(row, categories)),
+        )
+        if (labelled)
+          engine = `${engine ?? 'CSV'} · Sarvam Prism categorized ${labelled}/${records.length}`
       }
-      if (!confirm && (allowAI || kind === 'PDF'))
+      if (!confirm && (allowAI || suggest || kind === 'PDF'))
         preview = seal(
           JSON.stringify({
             memberId,
@@ -431,25 +456,18 @@ export class Imports {
       const rows = records.map((row) => {
         const identifier = extractIdentifier(row.payee)
         const mapped = row.paise < 0 ? dictionaryCategory(row.payee, row.merchant) : undefined
-        const matches = categories.filter(
-          (c) =>
-            (mapped && c.merchant === identifier) ||
-            c.merchant === row.merchant.toLowerCase() ||
-            c.merchant.toLowerCase() === row.payee.toLowerCase() ||
-            c.merchant.toLowerCase() ===
-              counterparty(row.narration ?? row.merchant).toLowerCase() ||
-            c.merchant.toLowerCase() === counterparty(row.merchant).toLowerCase(),
-        )
-        const history =
-          matches.find((c) => c.origin === 'MANUAL') ?? matches.find((c) => c.origin !== 'RULE')
+        const history = categoryHistory(row, categories)
         if (mapped && identifier && history?.origin !== 'MANUAL')
           remembered.set(identifier, mapped === 'Bills' ? 'UTILITIES' : mapped.toUpperCase())
-        row.category =
+        const localCategory =
           noteCategory(row.note) ??
           (history?.origin === 'MANUAL' ? history.category : undefined) ??
           (row.paise < 0 ? merchantCategory(row.payee, row.merchant) : undefined) ??
-          history?.category ??
-          row.category
+          (row.paise < 0 ? history?.category : undefined)
+        if (localCategory) {
+          row.category = localCategory
+          delete row.classification
+        }
         const exact = byKey.get(row.sourceKey)
         if (
           exact &&
@@ -550,10 +568,11 @@ export class Imports {
               row.paise < 0 &&
               !prior.note &&
               prior.classification?.categorySource !== 'MANUAL' &&
-              merchantCategory(row.payee, row.merchant)
+              (merchantCategory(row.payee, row.merchant) ||
+                (row.classification && (row.note || prior.classification?.needsReview)))
             ) {
               patch.category = row.category
-              patch.classification = { categorySource: 'STATEMENT', needsReview: false }
+              patch.classification = row.classification ?? { categorySource: 'STATEMENT', needsReview: false }
             }
             if (
               prior.classification?.categorySource !== 'MANUAL' &&

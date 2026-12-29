@@ -1,4 +1,3 @@
-import type { Category } from './storage'
 import { sarvam } from '../finance'
 import { fields, extractSms } from './extract'
 
@@ -353,72 +352,4 @@ export const concurrentSarvamCall = async (
   const workers = Array.from({ length: Math.min(concurrency, chunk_size) }, () => work())
   await Promise.all(workers)
   return results
-}
-
-export const classifySarvam = async (
-  description: string,
-): Promise<{ category: Category; ConfidenceScore: number } | null> => {
-  const validCategories = [
-    'FOOD',
-    'TRANSPORT',
-    'SHOPPING',
-    'HEALTH',
-    'UTILITIES',
-    'ENTERTAINMENT',
-    'SALARY',
-    'INVESTMENT',
-    'OTHER',
-    'UNIDENTIFIED',
-    'TRANSFER',
-  ]
-  const categoryPrompt = `
-    You are a financial transaction classifier for Indian users.
-    Classify this transaction description into exactly one category.
-    Return ONLY valid JSON, no explanation, no markdown.
-
-    Valid categories: ${validCategories.join(', ')}
-
-    Guidance:
-    - FOOD: restaurants, cafes, food delivery (Swiggy, Zomato, hotels, bakeries, tea shops). Indian shop
-      names containing words like FOOD, HOTEL, RESTAURANT, BIRIYANI, BAKERY, CAFE, TEASHOP -> FOOD.
-    - TRANSPORT: fuel/petrol (Indian Oil, HP, BPCL, Shell), cabs (Uber, Ola, Rapido), autos, metro, bus, train (IRCTC).
-    - SHOPPING: retail stores, e-commerce (Amazon, Flipkart, Myntra), clothing, electronics, groceries/marts.
-    - HEALTH: hospitals, pharmacies, clinics, labs, medical, doctors.
-    - UTILITIES: electricity, water, gas, mobile recharge, broadband, DTH, bills (BESCOM, Airtel, Jio, Vi).
-    - ENTERTAINMENT: streaming (Netflix, Spotify, Prime, Hotstar), movies, gaming, events, subscriptions.
-    - SALARY: salary, payroll, employer credit.
-    - INVESTMENT: mutual funds, stocks, SIP, brokers (Zerodha, Groww, Angel One), trading.
-    - TRANSFER: money moved between the user's OWN accounts, self-transfer, IMPS to self, own account.
-    - OTHER: a UPI payment or transfer to a PERSON or peer (personal names, UPI handles/IDs like
-      "yuvashankar1", "hk19hari@oka", "swiggy@ybl", "ravikumar", first/last names), or anything clearly
-      a real transaction but not matching the above. Prefer OTHER over UNIDENTIFIED when you can tell
-      it is a genuine payment/transfer.
-    - UNIDENTIFIED: ONLY when the description is empty, unreadable, or truly gives no signal at all.
-
-    If the description clearly refers to a person/peer (a human name or UPI VPA handle) and there is no
-    merchant to map, use OTHER (not UNIDENTIFIED).
-
-    Return:
-    {
-    "category": "<one of the valid categories above>",
-    "confidence": <float 0.0 to 1.0>
-    }
-
-    Transaction: "${sanitizeEmailBody(description)}"
-    `
-  try {
-    const result = await callSarvam(categoryPrompt)
-    if (!result || !validCategories.includes(result.category)) {
-      return null
-    }
-    if (typeof result.confidence !== 'number') return null
-
-    return {
-      category: result.category as Category,
-      ConfidenceScore: Math.min(1, Math.max(result.confidence, 0)),
-    }
-  } catch (err: any) {
-    console.warn('[Sarvam] Category classification failed:', err.message)
-    return null
-  }
 }

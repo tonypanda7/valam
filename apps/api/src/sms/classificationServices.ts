@@ -1,7 +1,7 @@
 import { counterparty } from '../counterparty'
 import prisma from './storage'
 import type { Category, CategorySource, IdentifierType } from './storage'
-import { classifySarvam } from './sarvamService'
+import type { prismBatch } from '../prism'
 import { dictionaryCategory, merchantCategory } from '../merchant-category'
 
 export const extractIdentifier = (description: string) => {
@@ -34,6 +34,7 @@ export const classifyTransaction = async (
   transactionId: string,
   description: string,
   narration = '',
+  classify?: ReturnType<typeof prismBatch>,
 ) => {
   // A bare movement has no merchant evidence. Keep it in review.
   if (/^(?:debit|credit)$/i.test(description)) return
@@ -93,40 +94,20 @@ export const classifyTransaction = async (
     return
   }
 
-  try {
-    const AiResult = await classifySarvam(description)
-    if (!AiResult) {
-      await prisma.transaction.update({
-        where: { id: transactionId },
-        data: {
-          category: 'UNIDENTIFIED',
-          needsReview: true,
-          reviewReason: 'Ai not able to Classify',
-        },
-      })
-      return
-    }
-
-    const needsReview = AiResult.ConfidenceScore < 0.7 || AiResult.category === 'UNIDENTIFIED'
-
-    await prisma.transaction.update({
-      where: { id: transactionId },
-      data: {
-        category: AiResult.category,
-        categorySource: 'AI',
-        categoryConfidence: AiResult.ConfidenceScore,
-        needsReview,
-        reviewReason: needsReview ? 'LOW_Confidence' : null,
-      },
-    })
-    await upsertUserTable(userId, identifier, identifierType, AiResult.category, 'AI')
-  } catch (err: any) {
-    console.warn('[Classification] Failed')
-    await prisma.transaction.update({
-      where: { id: transactionId },
-      data: { category: 'UNIDENTIFIED', needsReview: true, reviewReason: 'UNIDENTIFIED' },
-    })
-  }
+  // New alerts already await review. Never promote a prediction to a mapping.
+  if (identifierType !== 'MERCHANT_NAME') return
+  const decision = await classify?.(description)
+  if (!decision) return
+  await prisma.transaction.update({
+    where: { id: transactionId },
+    data: {
+      category: decision.category === 'Bills' ? 'UTILITIES' : decision.category.toUpperCase(),
+      categorySource: 'AI',
+      categoryConfidence: decision.confidence,
+      needsReview: false,
+      reviewReason: null,
+    },
+  })
 }
 
 //Helper

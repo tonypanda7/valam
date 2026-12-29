@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Headers, Post, ServiceUnavailableException } from '@nestjs/common'
 import { z } from 'zod'
 import { current } from '../accounts'
+import { sarvam } from '../finance'
+import { prismBatch } from '../prism'
 import { jobs } from './events'
 import { syncSmsForUser } from './smsSyncService'
 import { resolveAlert, reviews } from './review'
@@ -52,13 +54,13 @@ export class Sms {
   private running = 0
   @Post('resolve')
   async resolve(@Headers('authorization') auth: string, @Body() body: unknown) {
-    const { id } = await current(auth)
+    const { id, settings } = await current(auth)
     const alert = z
       .object({ id: z.uuid(), choice: z.union([z.uuid(), z.literal('new')]) })
       .parse(body)
     const saved = await resolveAlert(id, alert.id, alert.choice)
-    if (typeof saved !== 'string' && saved.description)
-      await classifyTransaction(id, saved.id, saved.description)
+    if (typeof saved !== 'string' && saved.smsType === 'EXPENSE' && saved.description)
+      await classifyTransaction(id, saved.id, saved.description, '', prismBatch(settings.ai, sarvam))
     return { ok: true }
   }
   @Get('status')
@@ -71,7 +73,7 @@ export class Sms {
   }
   @Post('sync')
   async sync(@Headers('authorization') auth: string, @Body() body: unknown) {
-    const { id } = await current(auth)
+    const { id, settings } = await current(auth)
     const { payments } = input.parse(body)
     const existing = jobs.get(id)
     if (existing?.running) return existing
@@ -80,7 +82,7 @@ export class Sms {
     this.running++
     const status = { running: true, success: 0, skipped: 0, failed: 0 }
     jobs.set(id, status)
-    void syncSmsForUser(id, payments)
+    void syncSmsForUser(id, payments, settings.ai)
       .then(({ success, skipped, failed }) => {
         Object.assign(status, { success, skipped, failed })
       })

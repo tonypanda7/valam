@@ -1,4 +1,5 @@
 import { bankNameFor } from './sms/banks'
+import { containsSecret } from './sms/filter'
 import { sarvam } from './finance'
 
 const generic =
@@ -6,7 +7,7 @@ const generic =
 const place =
   /^(?:[A-Z]{2}\s+)?(?:pollachi|noida|chennai|bengaluru|bangalore|mumbai|delhi|coimbatore|hyderabad|pune|gurugram|kolkata|india)$/i
 const unclear =
-  /(?:\b(?:TN|KA|MH|UP|IN)\s+[A-Z]+$|\b(?:pollachi|noida|chennai|bengaluru|bangalore|mumbai|delhi|coimbatore|hyderabad|pune|gurugram|kolkata)$|\b(?:web|online|terminal|gateway|payment|unknown|cash dep|noreal)\b)/i
+  /(?:\b(?:TN|KA|MH|UP|IN)\s+[A-Z]+$|\b(?:pollachi|noida|chennai|bengaluru|bangalore|mumbai|delhi|coimbatore|hyderabad|pune|gurugram|kolkata)$|\b(?:web|online|terminal|gateway|payment|unknown|cash dep)\b)/i
 
 // Take only a possible name span. Strip identifiers before any model call.
 export function nameFragment(raw: string) {
@@ -41,10 +42,24 @@ function usable(name: string) {
     !generic.test(name) &&
     !place.test(name) &&
     !bankNameFor(name) &&
-    !/\b(?:bank|noreal\w*|account|acct|otp|password|balance|ref|rrn|utr|INR|debited|credited)\b/i.test(
+    !/\b(?:bank|account|acct|otp|password|balance|ref|rrn|utr|INR|debited|credited)\b/i.test(
       name,
     ) &&
     /^(?:[\p{L}\p{M}\s.&'’+-]|\d(?!\d{2}))+$/u.test(name)
+  )
+}
+
+// A location suffix or mixed case alone doesn't make a personal name shareable.
+function publicLabel(name: string) {
+  return (
+    !containsSecret(name) &&
+    (generic.test(name) ||
+      place.test(name) ||
+      name.split(/\s+/).every(
+        (word) =>
+          place.test(word) ||
+          /^(?:red|green|blue|white|black|golden|cafe|bakery|restaurant|food|court|mart|stores|market|online|web|payment|gateway|terminal|pvt|ltd)$/i.test(word),
+      ))
   )
 }
 
@@ -54,10 +69,11 @@ export async function payeeNames(raw: string[], allowAI = true) {
   const resolved = new Map<string, string>()
   const ambiguous: string[] = []
   for (const name of new Set(fragments)) {
-    if (usable(name) && !unclear.test(name) && !/[a-z][A-Z]{3,}$/.test(name))
+    const canShare = allowAI && publicLabel(name)
+    if (usable(name) && (!canShare || (!unclear.test(name) && !/[a-z][A-Z]{3,}$/.test(name))))
       resolved.set(name, name)
     else if (
-      allowAI &&
+      canShare &&
       name &&
       name.length <= 120 &&
       !bankNameFor(name) &&

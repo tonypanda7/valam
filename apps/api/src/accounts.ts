@@ -17,6 +17,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import { members, sessions } from './schema'
+import { languageCodes } from './shared/languages'
 import { createTransport } from 'nodemailer'
 
 export const db = drizzle(process.env.DATABASE_URL!)
@@ -162,7 +163,7 @@ export class Accounts {
         z.strictObject({ monthlyLimit: z.int().min(1).max(999999999) }),
         z.strictObject({
           settings: z.strictObject({
-            language: z.enum(['en-IN', 'ta-IN', 'hi-IN']),
+            language: z.enum(languageCodes),
             ai: z.boolean(),
             voice: z.boolean(),
             documents: z.boolean(),

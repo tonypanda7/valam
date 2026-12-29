@@ -109,43 +109,83 @@ export function Rows({ rows, open }: { rows: Entry[]; open?: (row: Entry) => voi
     <T style={[s.sub, { marginVertical: 15 }]}>No matching payments.</T>
   )
 }
-function Voice({ fill }: { fill: (t: string) => void }) {
+export function useVoice(fill: (text: string) => void, purpose: 'cash' | 'ask') {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
   const [live, set] = useState(false)
   const { pending, run, error } = useTask()
+  const toggle = () =>
+    run(async () => {
+      if (!live) {
+        if (!(await AudioModule.requestRecordingPermissionsAsync()).granted)
+          throw Error('Allow microphone access.')
+        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
+        try {
+          await recorder.prepareToRecordAsync()
+          recorder.record({ forDuration: 28 })
+        } catch (error) {
+          await setAudioModeAsync({ allowsRecording: false })
+          throw error
+        }
+        set(true)
+        return
+      }
+      set(false)
+      try {
+        await recorder.stop()
+      } finally {
+        await setAudioModeAsync({ allowsRecording: false })
+      }
+      if (!recorder.uri) throw Error('No recording.')
+      const audio = await readBinary(recorder.uri)
+      const { text } = await request<{ text: string }>('voice/transcribe', 'POST', {
+        audio,
+        web: Platform.OS === 'web',
+        purpose,
+      })
+      fill(text)
+    })
+  useEffect(() => {
+    if (!live || pending) return
+    const timer = setTimeout(() => void toggle(), 25000)
+    return () => clearTimeout(timer)
+  }, [live, pending])
+  // Expo releases the recorder on unmount. Don't call methods on a released native handle.
+  const recording = useRef(false)
+  recording.current = live
+  useEffect(() => () => {
+    if (recording.current) void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
+  }, [])
+  return { live, pending, error, toggle }
+}
+
+export function dictatedEntry(text: string) {
+  const normalized = text.replace(/(\d),(?=\d)/g, '$1')
+  const match =
+    normalized.match(/(?:₹|\bRs\.?|\bINR)\s*(\d+(?:\.\d+)?)/i) ??
+    normalized.match(/(\d+(?:\.\d+)?)\s*(?:rupees?|INR|रुपये|ரூபாய்)/i) ??
+    normalized.match(/(\d+(?:\.\d+)?)/)
+  if (!match) return { amount: '', merchant: text }
+  const merchant = normalized
+    .replace(match[0], ' ')
+    .replace(/^\s*(?:I\s+)?(?:paid|spent|received)\s+/i, '')
+    .replace(/^\s*(?:at|for|to|from|on)\s+|\s+(?:at|for|to|from|on)\s*[.!]?\s*$/gi, '')
+    .replace(/\s+/g, ' ')
+    .replace(/[.!]\s*$/, '')
+    .trim()
+  return { amount: match[1], merchant }
+}
+
+function Voice({ fill, purpose = 'ask' }: { fill: (t: string) => void; purpose?: 'cash' | 'ask' }) {
+  const { live, pending, error, toggle } = useVoice(fill, purpose)
+  const prompt = purpose === 'cash' ? 'Dictate cash entry' : 'Speak'
   return (
     <>
       <Note value={error} />
       <Button
         icon={Mic}
-        label={live ? 'Finish recording' : pending ? 'Working…' : 'Speak'}
+        label={live ? 'Finish recording' : pending ? 'Working…' : prompt}
         disabled={pending}
-        action={() =>
-          run(async () => {
-            if (!live) {
-              if (!(await AudioModule.requestRecordingPermissionsAsync()).granted)
-                throw Error('Allow microphone access.')
-              await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
-              await recorder.prepareToRecordAsync()
-              recorder.record({ forDuration: 25 })
-              set(true)
-              return
-            }
-            set(false)
-            await recorder.stop()
-            await setAudioModeAsync({ allowsRecording: false })
-            if (!recorder.uri) throw Error('No recording.')
-            const audio = await readBinary(recorder.uri)
-            fill(
-              (
-                await request<{ text: string }>('voice/transcribe', 'POST', {
-                  audio,
-                  web: Platform.OS === 'web',
-                })
-              ).text,
-            )
-          })
-        }
+        action={toggle}
       />
     </>
   )
@@ -162,8 +202,9 @@ export function Cash({ done, profile }: Done & { profile: Profile }) {
     <>
       {profile.settings.voice && (
         <Voice
+          purpose="cash"
           fill={(text) => {
-            amount(text.replace(/,/g, '').match(/\d+(?:\.\d+)?/)?.[0] ?? '')
+            amount(dictatedEntry(text).amount)
             describe(text)
             choose(/received|income|வரவு|आय/i.test(text) ? 'Income' : 'Expense')
           }}
@@ -396,7 +437,7 @@ export function Statement({ done, profile }: Done & { profile: Profile }) {
       automatic: true,
       data,
       kind,
-      local: !profile.settings.documents,
+      local: !profile.settings.documents && !profile.settings.ai,
       password,
     }).catch((e) => {
       if (kind === 'PDF' && e.message.includes('PDF password')) {

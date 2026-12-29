@@ -67,6 +67,22 @@ Statements display the name printed on each row, including abbreviations. Valam 
 
 SMS and statements share a category-only merchant dictionary in `apps/api/src/merchant-category.ts`. Known truncated spellings such as `ASWINS F` map to Food without changing the payee. Purpose notes and manual category corrections take precedence over this dictionary.
 
-With dev running, `npm test` creates and deletes isolated synthetic users. It checks concurrent reimports, ambiguous matches, authorization, reimbursements, three-language queries, planning, forecasts and source deletion.
+### Sarvam hackathon demo
+
+Set the server key as above. In **Settings → Answer language**, choose a language, enable the desired services and save.
+
+| Product | How to try it |
+| --- | --- |
+| Sarvam 105B through Token Factory | Enable AI. Ask “Help me plan my budget”. Valam computes the budget; the model supplies a separate coaching tip. |
+| Prism | Enable AI. Import a synthetic statement with an unmapped **Airtel Recharge** debit or sync an eligible bank alert. Prism receives only allowlisted expense clues. Up to eight distinct decisions per batch, confidence ≥0.90; uncertain results stay unclassified. No model-generated global mappings. |
+| Saaras | Enable voice. Dictate a question in Ask, edit the transcript, then send. |
+| Bulbul | Tap **Read aloud** on an Ask response. |
+| Dictate | Enable voice. In **Home → Add an entry**, tap the mic, say “I paid fifty rupees for tea”, stop, and review the editable fields. It does not auto-save. Saaras is the fallback. |
+| Sarvam Translate | Enable AI, select Kannada and ask “ಈ ತಿಂಗಳು ನನ್ನ ಖರ್ಚು ಎಷ್ಟು?” Free-form questions are translated before local calculation. Replies use placeholders for ledger names and figures. Unusable translations fall back to the original reply. |
+| Document AI | Enable document fallback and import a supported scanned statement without a usable text layer. Readable PDFs and CSVs do not go to OCR. |
+
+Ask supports English plus Tamil, Hindi, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi and Odia. Select Marathi explicitly because it shares Devanagari with Hindi. The two native spending and income starters work without AI. Beyond those starters, languages other than English, Tamil and Hindi require AI translation for free-form Ask. Translation sends question text with numeric values masked; don't enter personal identifiers. Voice sends audio or text for playback. This is not a translation of the entire app.
+
+With the development database running, `npm test` creates and deletes synthetic users. Ledger tests run against their own in-process API, not the phone's rate-limit bucket. The suite covers ten Indian languages, translated follow-ups, consent, classification, dictation, bank reconciliation, authorization and quotas. Provider calls are mocked in the suite.
 
 `npm run check` builds the API and checks mobile types. After changes to `apps/api/src/schema.ts`, run `npm run migrate:generate --prefix apps/api` and review the generated SQL. Migrations apply when the API starts.

@@ -157,6 +157,7 @@ export function advice(
   limit: number | null,
   today: string,
   language: string,
+  protect: (value: string) => string = (value) => value,
 ) {
   const s = conversation(question, history)
   const { topic, paise, percent, months = 12 } = s
@@ -291,16 +292,16 @@ export function advice(
       .slice(0, 3)
       .map(([c, n]) => `${labels[c][lang]} ${money(n)}`)
       .join(' · ')
-    const filter = merchant ?? (s.category ? labels[s.category][lang] : '')
+    const filter = merchant ? protect(merchant) : (s.category ? labels[s.category][lang] : '')
     return result(
-      `${periodLabel}\n${s.largest ? t('Largest', 'அதிகபட்சம்', 'सबसे बड़ा') + ' ' : ''}${title}${filter ? ' · ' + filter : ''}: ${money(total)}${s.largest && largest ? ` · ${largest.merchant} (${largest.day})` : ''}${detail ? '\n' + detail : ''}`,
+      `${periodLabel}\n${s.largest ? t('Largest', 'அதிகபட்சம்', 'सबसे बड़ा') + ' ' : ''}${title}${filter ? ' · ' + filter : ''}: ${money(total)}${s.largest && largest ? ` · ${protect(largest.merchant)} (${largest.day})` : ''}${detail ? '\n' + detail : ''}`,
     )
   }
   if (topic === 'balance') {
     const balances = data.accounts.filter((a) => a.balance !== null)
     return result(
       balances
-        .map((a) => `${a.name} ••${a.suffix}: ${money(a.balance!)} (${a.asOf ?? '—'})`)
+        .map((a) => `${protect(a.name)} ••${protect(a.suffix)}: ${money(a.balance!)} (${a.asOf ?? '—'})`)
         .join('\n') ||
         t('No bank balance recorded.', 'வங்கி இருப்பு பதிவாகவில்லை.', 'बैंक बैलेंस दर्ज नहीं है।'),
     )
@@ -314,7 +315,7 @@ export function advice(
               `${end} வரை: ${money(reserve)}`,
               `${end} तक देय: ${money(reserve)}`,
             ),
-            ...bills.slice(0, 5).map((p) => `${p.name}: ${money(p.amount)} · ${p.due}`),
+            ...bills.slice(0, 5).map((p) => `${protect(p.name)}: ${money(p.amount)} · ${p.due}`),
           ].join('\n')
         : t(
             'No unpaid bills due through month-end.',
@@ -336,7 +337,7 @@ export function advice(
                 (+g.due.slice(0, 4) - +today.slice(0, 4)) * 12 +
                 (+g.due.slice(5, 7) - +today.slice(5, 7))
               : undefined
-          return `${g.name}: ${money(g.saved)} / ${money(g.amount)} · ${t('remaining', 'மீதம்', 'बाकी')} ${money(gap)}${g.due ? ' · ' + g.due : ''}${count ? `\n${t('From this month', 'இந்த மாதம் முதல்', 'इस महीने से')}: ${money(Math.ceil(gap / count))}/${t('month', 'மாதம்', 'माह')}` : ''}`
+          return `${protect(g.name)}: ${money(g.saved)} / ${money(g.amount)} · ${t('remaining', 'மீதம்', 'बाकी')} ${money(gap)}${g.due ? ' · ' + g.due : ''}${count ? `\n${t('From this month', 'இந்த மாதம் முதல்', 'इस महीने से')}: ${money(Math.ceil(gap / count))}/${t('month', 'மாதம்', 'माह')}` : ''}`
         })
         .join('\n') ||
         t('No active savings goals.', 'சேமிப்பு இலக்குகள் இல்லை.', 'कोई सक्रिय बचत लक्ष्य नहीं है।'),

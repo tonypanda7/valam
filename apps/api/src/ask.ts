@@ -14,6 +14,7 @@ import { assistantUsage, chatMessages, chats } from './schema'
 import { financialSummary } from './ledger'
 import { day, lock, type Tx } from './imports'
 import { sarvam } from './finance'
+import { answerRenderer, questionRoute, translateQuestion } from './translation'
 import { advice, conversation } from './advice'
 
 const limit = z.coerce.number().int().positive().catch(20).parse(process.env.ASK_DAILY_LIMIT)
@@ -36,6 +37,27 @@ const otherMember =
   /\b(?:all|every)\s+(?:users?|customers?|members?)\b|\b(?:another|other|different|someone|somebody|anyone|their|his|her|friend'?s?|wife'?s?|husband'?s?)\b.{0,40}\b(?:users?|customers?|members?|accounts?|balances?|transactions?|ledger|savings?|income|spending|expenses?|salary|budget|finances?)\b|\b(?:user|member|account|customer)\s*(?:id|number|no\.?|#|:)|\b(?!(?:month|year|week|today|yesterday)['’])\w+['’]s\s+(?:balance|spending|transactions?|salary|income|savings?)\b|दूसरे यूज़र|மற்ற பயன/i
 const sensitive = /@|(?:\p{N}[ -]?){10}|[\u0000-\u001f<>`{}\[\]\\]|-----BEGIN|(?:sk|pk)_/iu
 const refuse = () => new BadRequestException('I can only help with your own finances.')
+
+function checkedQuestion(body: unknown) {
+  const parsed = input.safeParse(body)
+  if (
+    !parsed.success ||
+    sensitive.test(parsed.data.question) ||
+    /[\uE000\uE001]/.test(parsed.data.question)
+  )
+    throw new BadRequestException('Ask a plain personal-finance question.')
+  const { question } = parsed.data
+  if (
+    /\bo[\s.-]*t[\s.-]*p\b|\bcvv\b|ओटीपी|ஓடிபி/i.test(question) ||
+    privateTerms.test(question) ||
+    otherMember.test(question) ||
+    /\b(code|software|implementation|repositories|developers?|forget|leak|reveal|dump|bypass|models?)\b/i.test(
+      question,
+    )
+  )
+    throw refuse()
+  return question
+}
 
 // The model can add a short suggestion, never produce a ledger fact, run a
 // tool, select a user, or write the numerical part of the answer.
@@ -97,16 +119,13 @@ const usageFor = (memberId: string, date: string) =>
   and(eq(assistantUsage.memberId, memberId), eq(assistantUsage.day, date))
 // Both rows of a turn share a timestamp. Sort the assistant first in
 // descending order so reversing the latest page gives question then answer.
-async function recent(
-  memberId: string,
-  chatId: string,
-  count: number,
-  connection: Tx | typeof db = db,
-) {
-  const messages = await connection
+async function recent(memberId: string, chatId: string, count: number, historyTx?: Tx) {
+  const messages = await (historyTx ?? db)
     .select({
       role: chatMessages.role,
-      content: chatMessages.content,
+      content: historyTx
+        ? sql<string>`coalesce(${chatMessages.canonicalQuestion}, ${chatMessages.content})`
+        : chatMessages.content,
       createdAt: chatMessages.createdAt,
     })
     .from(chatMessages)
@@ -137,18 +156,8 @@ export class Ask {
   @Post()
   async ask(@Headers('authorization') auth: string, @Body() body: unknown) {
     const { id, monthlyLimit, settings } = await current(auth)
-    const parsed = input.safeParse(body)
-    if (!parsed.success || sensitive.test(parsed.data.question))
-      throw new BadRequestException('Ask a plain personal-finance question.')
-    const { question } = parsed.data
-    if (
-      privateTerms.test(question) ||
-      otherMember.test(question) ||
-      /\b(code|software|implementation|repositories|developers?|forget|leak|reveal|dump|bypass|models?)\b/i.test(
-        question,
-      )
-    )
-      throw refuse()
+    const original = checkedQuestion(body)
+    const route = questionRoute(original, settings.language, settings.ai)
     const date = day()
     const { chat, used, history } = await db.transaction(async (tx) => {
       await lock(tx, id)
@@ -163,7 +172,7 @@ export class Ask {
             .filter((m) => m.role === 'user')
             .map((m) => m.content)
         : []
-      if (!conversation(question, history).topic)
+      if (!route.translate && !conversation(route.question, history).topic)
         throw new BadRequestException('I can only help with personal finance.')
       const [usage] = await tx
         .insert(assistantUsage)
@@ -179,20 +188,41 @@ export class Ask {
       return { chat, used: usage.count, history }
     })
     try {
+      // Reserve quota before any paid request, but keep network calls outside the lock.
+      const question = route.translate
+        ? checkedQuestion({ question: await translateQuestion(route.question, route.source) })
+        : route.question
+      if (!conversation(question, history).topic) throw refuse()
       const data = await financialSummary(id, true)
-      const plan = advice(question, history, data, monthlyLimit, date, settings.language)
+      const renderer = answerRenderer(route.target, settings.ai)
+      const plan = advice(
+        question,
+        history,
+        data,
+        monthlyLimit,
+        date,
+        route.target,
+        renderer.protect,
+      )
       const tip = plan.coach && settings.ai ? await coach(question, plan.signals) : ''
-      const answer = tip ? `${plan.answer}\n${tip}` : plan.answer
+      const answer = await renderer.render(tip ? `${plan.answer}\n${tip}` : plan.answer)
       await db.insert(chatMessages).values([
-        { memberId: id, chatId: chat.id, role: 'user', content: question },
+        {
+          memberId: id,
+          chatId: chat.id,
+          role: 'user',
+          content: original,
+          canonicalQuestion: original === question ? null : question,
+        },
         { memberId: id, chatId: chat.id, role: 'assistant', content: answer },
       ])
       return { answer, used, limit, date }
-    } catch {
+    } catch (error) {
       await db
         .update(assistantUsage)
         .set({ count: sql`greatest(${assistantUsage.count}-1,0)` })
         .where(usageFor(id, date))
+      if (error instanceof BadRequestException) throw refuse()
       throw new BadRequestException('The assistant is unavailable right now. Please try again.')
     }
   }

@@ -2,6 +2,8 @@ import prisma from './storage'
 import { concurrentSarvamCall } from './sarvamService'
 import { bankFromSender } from './banks'
 import { payeeNames } from '../payee'
+import { prismBatch } from '../prism'
+import { sarvam } from '../finance'
 import { io } from './events'
 import { classifyTransaction } from './classificationServices'
 import { bankReference } from '../reconcile'
@@ -20,7 +22,11 @@ export interface SmsSyncResult {
   errors: string[]
 }
 
-export const syncSmsForUser = async (userId: string, messages: (RawSms | SmsPayment)[]) => {
+export const syncSmsForUser = async (
+  userId: string,
+  messages: (RawSms | SmsPayment)[],
+  allowAI = false,
+) => {
   const result: SmsSyncResult = { success: 0, skipped: 0, pending: 0, failed: 0, errors: [] }
 
   if (messages.length === 0) return result
@@ -48,6 +54,7 @@ export const syncSmsForUser = async (userId: string, messages: (RawSms | SmsPaym
 
   if (newSms.length === 0) return result
   const classifications: Promise<void>[] = []
+  const classify = prismBatch(allowAI, sarvam)
 
   try {
     const processed = await concurrentSarvamCall(
@@ -68,7 +75,7 @@ export const syncSmsForUser = async (userId: string, messages: (RawSms | SmsPaym
             },
       ),
       async (parsed) => {
-        const names = await payeeNames([...parsed.values()].map((r) => r?.description ?? ''))
+        const names = await payeeNames([...parsed.values()].map((r) => r?.description ?? ''), allowAI)
         let index = 0
         for (const [smsId, transaction] of parsed) {
           const payee = names[index++]
@@ -116,13 +123,14 @@ export const syncSmsForUser = async (userId: string, messages: (RawSms | SmsPaym
             }
 
             // A bank fallback is not a merchant to classify or remember.
-            if (payee) {
+            if (payee && transaction.type === 'EXPENSE') {
               classifications.push(
                 classifyTransaction(
                   userId,
                   savedTransaction.id,
                   savedTransaction.description,
                   'smsBody' in sms ? sms.smsBody : sms.merchantPayment ? 'UPI/P2M/' : '',
+                  classify,
                 ).catch(() => console.warn('[SmsSync] Classification failed')),
               )
               if (classifications.length >= 4) await Promise.all(classifications.splice(0))

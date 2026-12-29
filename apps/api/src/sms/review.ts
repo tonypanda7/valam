@@ -100,6 +100,7 @@ export async function saveAlert(
   if (!saved) throw Object.assign(Error('Already imported'), { code: 'P2002' })
   return {
     ...saved,
+    smsType: row.smsType,
     description: row.payee && bankNameFor(row.payee) ? '' : (row.payee ?? saved.description),
   }
 }

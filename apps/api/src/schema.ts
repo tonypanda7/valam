@@ -230,6 +230,7 @@ export const chatMessages = pgTable(
     chatId: uuid('chat_id').notNull(),
     role: text().notNull(),
     content: text().notNull(),
+    canonicalQuestion: text('canonical_question'),
     createdAt: created(),
   },
   (t) => [

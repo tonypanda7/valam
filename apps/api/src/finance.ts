@@ -6,6 +6,8 @@ import { ledger } from './ledger'
 import { day, fail } from './imports'
 import { plans } from './schema'
 import { finish, type StatementIdentity } from './statement-pdf'
+import { languages, locale } from './shared/languages'
+import { scriptOf } from './scripts'
 import { bankNameFor } from './sms/banks'
 
 export async function sarvam(path: string, data?: object, timeout = 45000) {
@@ -13,6 +15,7 @@ export async function sarvam(path: string, data?: object, timeout = 45000) {
   if (!key) fail('Set SARVAM_API_KEY on the API server to use this feature.')
   const form = data instanceof FormData
   const response = await fetch('https://api.sarvam.ai/' + path, {
+    redirect: 'error',
     method: data ? 'POST' : 'GET',
     headers: {
       'api-subscription-key': key,
@@ -224,18 +227,7 @@ export class Finance {
       groups[key] = (groups[key] ?? 0) + r[f.metric]
       total += r[f.metric]
     }
-    const label =
-      settings.language === 'ta-IN'
-        ? f.metric === 'net'
-          ? 'செலவு'
-          : 'வரவு'
-        : settings.language === 'hi-IN'
-          ? f.metric === 'net'
-            ? 'खर्च'
-            : 'आय'
-          : f.metric === 'net'
-            ? 'Net spending'
-            : 'Income'
+    const label = languages[locale(settings.language)][f.metric === 'net' ? 3 : 4]
     return {
       rows,
       groups,
@@ -265,17 +257,32 @@ export class Finance {
   async listen(@Headers('authorization') auth: string, @Body() body: unknown) {
     const { settings } = await current(auth)
     if (!settings.voice) fail('Enable voice in Profile first.')
-    const { audio, web } = z
-      .object({ audio: z.string().min(20).max(7000000), web: z.boolean() })
+    const { audio, web, purpose } = z
+      .object({
+        audio: z.string().min(20).max(7000000),
+        web: z.boolean(),
+        purpose: z.enum(['cash', 'ask']).default('ask'),
+      })
       .parse(body)
+    const file = new Blob([new Uint8Array(Buffer.from(audio, 'base64'))], {
+      type: web ? 'audio/webm' : 'audio/mp4',
+    })
+    const filename = web ? 'voice.webm' : 'voice.m4a'
+    if (purpose === 'cash') {
+      const form = new FormData()
+      form.append('file', file, filename)
+      const language = settings.language === 'od-IN' ? 'or-IN' : settings.language
+      form.append('language_code', language || 'auto')
+      form.append('style', JSON.stringify({ preset: 'clean' }))
+      form.append('mode', 'codemix')
+      const result = await sarvam('v2/dictate', form).catch(() => null)
+      const transcript = typeof result?.transcript === 'string' ? result.transcript : ''
+      const text = (typeof result?.text === 'string' && result.text.trim()) || transcript.trim()
+      if (text) return { text, transcript, degraded: result.degraded ?? null }
+      if (result?.text === '' && !result.degraded) fail('No speech detected. Try again.')
+    }
     const form = new FormData()
-    form.append(
-      'file',
-      new Blob([new Uint8Array(Buffer.from(audio, 'base64'))], {
-        type: web ? 'audio/webm' : 'audio/mp4',
-      }),
-      web ? 'voice.webm' : 'voice.m4a',
-    )
+    form.append('file', file, filename)
     form.append('model', 'saaras:v4')
     form.append('language_code', 'unknown')
     const result = await sarvam('speech-to-text', form)
@@ -286,11 +293,7 @@ export class Finance {
     const { settings } = await current(auth)
     if (!settings.voice) fail('Enable voice in Profile first.')
     const { text } = z.object({ text: z.string().trim().min(1).max(1200) }).parse(body)
-    const language = /[\u0b80-\u0bff]/.test(text)
-      ? 'ta-IN'
-      : /[\u0900-\u097f]/.test(text)
-        ? 'hi-IN'
-        : 'en-IN'
+    const language = scriptOf(text, settings.language)
     const result = await sarvam('text-to-speech', {
       model: 'bulbul:v4-flash',
       target_language_code: language,

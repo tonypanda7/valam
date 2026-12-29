@@ -26,13 +26,14 @@ import { KeyboardAvoidingView, useKeyboardState } from 'react-native-keyboard-co
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTheme } from '../../theme/ThemeContext'
 import { useAuth } from '../../hooks/useauth'
+import { languages, locale } from '../../../../api/src/shared/languages'
 import { request } from '../../data'
 
 type Message = { role: 'user' | 'assistant'; content: string; createdAt: string }
 type Chat = { messages: Message[]; used: number; limit: number; date: string }
 const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10)
 
-const starters = [
+const englishStarters = [
   'Where does my money go this month?',
   'How much can I save every month?',
   'What bills are due soon?',
@@ -62,6 +63,9 @@ function RecordingIndicator({ recorder, color }: { recorder: AudioRecorder; colo
 // The transcript is never rendered as markup. Only text nodes are shown.
 export default function AskScreen() {
   const { user, tools } = useAuth()
+  const language = locale(user.settings.language)
+  const [name, spending, income] = languages[language]
+  const starters = language === 'en-IN' ? englishStarters : [spending, income, ...englishStarters.slice(1, 3)]
   const { colors } = useTheme()
   // The tab dock floats above this screen, so the composer stays clear of it.
   const { bottom } = useSafeAreaInsets()
@@ -396,7 +400,7 @@ export default function AskScreen() {
               <TextInput
                 value={draft}
                 onChangeText={setDraft}
-                placeholder="Ask about your money"
+                placeholder={language === 'en-IN' ? 'Ask about your money' : `Ask Valam · ${name}`}
                 placeholderTextColor={colors.mutedForeground}
                 maxLength={500}
                 style={[styles.input, { color: colors.foreground }]}
