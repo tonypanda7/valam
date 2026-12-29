@@ -1,5 +1,7 @@
 # Valam · Ledger
 
+**Hosting:** [Deploy on one Linux VM](docs/deployment.md) with Docker Compose, automatic HTTPS, private PostgreSQL, encrypted backups and a signed Android APK.
+
 React Native + Expo, NestJS on Fastify, PostgreSQL and Drizzle. Run with Node 24+ and npm:
 
 ```sh

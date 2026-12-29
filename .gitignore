@@ -9,3 +9,11 @@ dist/
 apps/mobile/android/
 apps/mobile/modules/*/android/build/
 apps/mobile/ios/
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
+*.dump
+*.age
+backups/

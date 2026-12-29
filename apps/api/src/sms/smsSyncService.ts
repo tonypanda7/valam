@@ -28,7 +28,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
   const result: SmsSyncResult = { success: 0, skipped: 0, pending: 0, failed: 0, errors: [] }
 
   if (messages.length === 0) return result
-  console.log(`[SmsSync] ${messages.length} raw SMS received for user ${userId}`)
+  console.log(`[SmsSync] ${messages.length} raw SMS received`)
 
   const bankSms = messages.filter((m) => isSMS(m.sender, m.smsBody))
   const filteredSms = messages.length - bankSms.length
@@ -63,7 +63,6 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
           const payee = names[index++]
           if (!transaction) {
             result.skipped++
-            console.log(`[SmsSync] SMS ${smsId} not identified as a transaction`)
             continue
           }
           try {
@@ -119,7 +118,6 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
             if (err.code === 'P2002') {
               // Payment key or SMS ID was already imported.
               result.skipped++
-              console.log(`[SmsSync] Duplicate skipped (smsId: ${smsId})`)
               continue
             }
             result.failed++
@@ -133,7 +131,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
   } catch (err: any) {
     result.failed = messages.length - result.skipped - result.success - result.pending
     result.errors.push(`Sarvam batch failed: ${err.message}`)
-    console.error(`[SmsSync] Sarvam call failed: ${err.message}`)
+    console.error('[SmsSync] Sarvam call failed')
   }
   await Promise.all(classifications)
   io.to(userId).emit('sync_complete', {

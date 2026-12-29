@@ -121,7 +121,7 @@ export const classifyTransaction = async (
     })
     await upsertUserTable(userId, identifier, identifierType, AiResult.category, 'AI')
   } catch (err: any) {
-    console.warn(`[Classification] Failed for ${transactionId}`)
+    console.warn('[Classification] Failed')
     await prisma.transaction.update({
       where: { id: transactionId },
       data: { category: 'UNIDENTIFIED', needsReview: true, reviewReason: 'UNIDENTIFIED' },
@@ -182,7 +182,7 @@ export const BulkUpdate = async (
     },
   })
 
-  console.log(`[Classification] Bulk updated ${result.count} transactions → ${newCategory}`)
+  console.log(`[Classification] Bulk updated ${result.count} transactions`)
   return result
 }
 

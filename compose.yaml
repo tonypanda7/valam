@@ -1,0 +1,84 @@
+name: valam
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+services:
+  db:
+    image: postgres:17-bookworm
+    logging: *logging
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: valam
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run deploy/init.sh}
+      VALAM_DB_PASSWORD: ${VALAM_DB_PASSWORD:?Run deploy/init.sh}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./deploy/init-db.sql:/docker-entrypoint-initdb.d/01-valam.sql:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d valam"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    logging: *logging
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    environment:
+      DATABASE_URL: postgres://valam:${VALAM_DB_PASSWORD:?Run deploy/init.sh}@db:5432/valam
+      TRUST_PROXY: "1"
+      IMPORT_KEY: ${IMPORT_KEY:?Run deploy/init.sh}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      ASK_MODEL: ${ASK_MODEL:-sarvam-105b}
+      ASK_DAILY_LIMIT: ${ASK_DAILY_LIMIT:-20}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    networks: [frontend, database]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3200/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 4
+
+  web:
+    logging: *logging
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Run deploy/init.sh}
+    networks: [frontend]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  frontend:
+  database:
+    internal: true
+volumes:
+  postgres:
+  caddy_data:
+  caddy_config:

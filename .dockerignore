@@ -1,0 +1,18 @@
+# Only build inputs. Never send local databases, credentials, APKs or signing keys.
+**
+!Dockerfile
+!deploy/Caddyfile
+!apps/api/package*.json
+!apps/api/tsconfig.json
+!apps/api/src/**/*.ts
+!apps/api/migrations/*.sql
+!apps/api/migrations/meta/_journal.json
+!apps/mobile/package*.json
+!apps/mobile/app.json
+!apps/mobile/tsconfig.json
+!apps/mobile/metro.config.js
+!apps/mobile/index.ts
+!apps/mobile/plugins/usb-preview.js
+!apps/mobile/app/**/*.tsx
+!apps/mobile/src/**/*.ts
+!apps/mobile/src/**/*.tsx
