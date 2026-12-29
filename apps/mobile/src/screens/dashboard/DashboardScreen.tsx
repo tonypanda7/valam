@@ -445,12 +445,7 @@ export default function DashboardScreen({ navigation }: any) {
               </Label>
             </Pressable>
           ))}
-          {!goals.length && (
-            <View style={layout.row}>
-              <Label>No active goals</Label>
-              <Action onPress={() => navigation.navigate('AddGoal')}>New goal ›</Action>
-            </View>
-          )}
+          {!goals.length && <Label>No active goals</Label>}
         </View>
       </View>
       <TransactionDetailModal
