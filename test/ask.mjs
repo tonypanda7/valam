@@ -204,21 +204,32 @@ try {
   console.log('PASS Prism statement debit, preserved credit and minimal payload')
   const { languages, languageCodes } = require('../apps/api/dist/shared/languages.js')
   const { scriptOf } = require('../apps/api/dist/scripts.js')
-  for (const language of languageCodes.filter((code) => code !== 'en-IN')) {
-    await accounts.preferences(other, {
+  const demo = await accounts.create({
+    email: `${randomUUID()}@example.org`,
+    name: 'Demo',
+    password: randomUUID(),
+  })
+  const third = 'Bearer ' + demo.token
+  users.push(third)
+  await cash(third, -45333, 'Health')
+  await cash(third, 10000, 'Income')
+  const indian = languageCodes.filter((code) => code !== 'en-IN')
+  for (const [i, language] of indian.entries()) {
+    const auth = i < 10 ? other : third
+    await accounts.preferences(auth, {
       settings: { language, ai: false, voice: false, documents: false },
     })
     for (const [index, total] of [
       [1, '₹453.33'],
       [2, '₹100'],
     ]) {
-      const answer = await question(languages[language][index], other)
+      const answer = await question(languages[language][index], auth)
       assert.equal(scriptOf(answer, language), language)
       assert(answer.includes(total), `${language} expected ${total} in ${answer}`)
     }
   }
   assert.equal(clues.length, 1)
-  console.log('PASS account settings and offline Ask totals for ten Indian languages')
+  console.log('PASS account settings and offline Ask totals for 15 Indian languages')
   finance.sarvam = async () => ({
     choices: [{ message: { content: '{"category":"OTHER","confidence":0.95}' } }],
   })

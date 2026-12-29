@@ -1,5 +1,33 @@
 # Valam · Ledger
 
+[![Live app](https://img.shields.io/badge/Live%20app-app.valam.tonypanda.in-0f52ba)](https://app.valam.tonypanda.in) [![Demo video](https://img.shields.io/badge/Watch-demo%20video-f7cb45)](docs/media/valam-demo.mp4)
+
+**Built with Sarvam for the Sarvam Hackathon.** [Watch the demo](docs/media/valam-demo.mp4) · [Try the live app](https://app.valam.tonypanda.in) · [Landing page and APK](https://valam.tonypanda.in)
+
+Valam is a personal finance ledger that answers questions about your own recorded spending, budgets, bills, savings goals and affordability. It calculates financial figures deterministically and supports **15 Indian languages plus English**. This hackathon branch contains the new Sarvam integrations; the existing production release uses the earlier SMS, statement and three-language Ask features until this branch is deployed.
+
+## 15 Indian languages
+
+**Tamil · Hindi · Telugu · Kannada · Malayalam · Marathi · Bengali · Gujarati · Punjabi · Odia · Assamese · Urdu · Nepali · Konkani · Sanskrit** (plus English).
+
+Select any of them in **Profile → Answer language**. The spending and income starters work natively without AI. Free-form Ask requires AI translation for languages other than English, Tamil and Hindi. In the live demo video, all 15 language replies are real app renders with local calculations; provider-backed translation is verified separately with synthetic requests. Dictate supports all 15 (plus more); Bulbul read-aloud is offered in the 11 languages it supports.
+
+## Hackathon feature checklist
+
+| Sarvam product | Used in Valam |
+| --- | --- |
+| **Sarvam 105B / Token Factory** | Optional personal-finance coaching in Ask, with figures supplied only by local calculations; guarded payee cleanup. |
+| **Sarvam Prism** | `/v2/systemone` high-confidence expense categorization for allowlisted merchant/purpose clues; abstains below 0.90 and never writes global mappings. |
+| **Sarvam Translate** | Free-form Ask questions and replies across the extra languages, masking figures and ledger names. |
+| **Saaras** | Ask microphone transcription with editable transcripts. |
+| **Bulbul** | Spoken Ask answers through read-aloud. |
+| **Dictate** | `/v2/dictate` voice cash-entry drafts in Home → Add an entry, with editable amount and description; Saaras fallback. |
+| **Document AI** | Opt-in scanned/unsupported statement extraction, with local parsing first. |
+| **Mayura** | Not integrated separately; Sarvam Translate handles text translation. |
+
+Sarvam Voice Agents, Content Studio and Cowork are not used. No claim is made for unused products. The 11-point plan awards 10 per product for three products and 5 for each additional product; Valam uses seven distinct products above (count 105B/Token Factory as one product to avoid double counting). Language points depend on the hackathon counting multilingual Ask support.
+
+
 **Hosting:** [Deploy on one Linux VM](docs/deployment.md) with Cloudflare Tunnel, Docker Compose, HTTPS, private PostgreSQL, encrypted backups and a signed Android APK.
 
 React Native + Expo, NestJS on Fastify, PostgreSQL and Drizzle. Run with Node 24+ and npm:
@@ -67,21 +95,19 @@ Statements display the name printed on each row, including abbreviations. Valam 
 
 SMS and statements share a category-only merchant dictionary in `apps/api/src/merchant-category.ts`. Known truncated spellings such as `ASWINS F` map to Food without changing the payee. Purpose notes and manual category corrections take precedence over this dictionary.
 
-### Sarvam hackathon demo
+### Hackathon demo
 
-Set the server key as above. In **Settings → Answer language**, choose a language, enable the desired services and save.
+The [demo video](docs/media/valam-demo.mp4) shows synthetic cash entries in Home, Insights, the language selector and native Ask replies in all 15 languages. It was captured from the actual app UI using the local API; free-form translation and voice calls were not recorded. The existing production hostname uses the stable release, so deploy this branch before demoing these new features on it.
 
-| Product | How to try it |
+Set `SARVAM_API_KEY` on the server, enable the desired services in **Profile**, select a language and save.
+
+| Try it | Expected result |
 | --- | --- |
-| Sarvam 105B through Token Factory | Enable AI. Ask “Help me plan my budget”. Valam computes the budget; the model supplies a separate coaching tip. |
-| Prism | Enable AI. Import a synthetic statement with an unmapped **Airtel Recharge** debit or sync an eligible bank alert. Prism receives only allowlisted expense clues. Up to eight distinct decisions per batch, confidence ≥0.90; uncertain results stay unclassified. No model-generated global mappings. |
-| Saaras | Enable voice. Dictate a question in Ask, edit the transcript, then send. |
-| Bulbul | Tap **Read aloud** on an Ask response. |
-| Dictate | Enable voice. In **Home → Add an entry**, tap the mic, say “I paid fifty rupees for tea”, stop, and review the editable fields. It does not auto-save. Saaras is the fallback. |
-| Sarvam Translate | Enable AI, select Kannada and ask “ಈ ತಿಂಗಳು ನನ್ನ ಖರ್ಚು ಎಷ್ಟು?” Free-form questions are translated before local calculation. Replies use placeholders for ledger names and figures. Unusable translations fall back to the original reply. |
-| Document AI | Enable document fallback and import a supported scanned statement without a usable text layer. Readable PDFs and CSVs do not go to OCR. |
-
-Ask supports English plus Tamil, Hindi, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi and Odia. Select Marathi explicitly because it shares Devanagari with Hindi. The two native spending and income starters work without AI. Beyond those starters, languages other than English, Tamil and Hindi require AI translation for free-form Ask. Translation sends question text with numeric values masked; don't enter personal identifiers. Voice sends audio or text for playback. This is not a translation of the entire app.
+| Enable AI, open Ask and ask “Help me plan my budget”. | Local budget calculation with a short optional 105B coaching tip. |
+| Enable AI and import a synthetic CSV with an **Airtel Recharge** debit. | Prism labels the debit as Bills; credits remain Income. Unmapped uncertain names stay Other. |
+| Enable AI, select Kannada, then use Ask → the Kannada spending starter. | Native question, Kannada breakdown and exact ₹ total. Type a free-form Kannada question to exercise Translate. |
+| Enable voice, open Home → Add an entry and tap the microphone. Say “I paid fifty rupees for tea” and stop. | Dictate fills editable amount and description; save manually. Use Ask’s mic for Saaras and **Read aloud** for Bulbul. |
+| Enable document fallback and import a supported scanned statement. | Document AI runs only when local parsing cannot read the layout. |
 
 With the development database running, `npm test` creates and deletes synthetic users. Ledger tests run against their own in-process API, not the phone's rate-limit bucket. The suite covers ten Indian languages, translated follow-ups, consent, classification, dictation, bank reconciliation, authorization and quotas. Provider calls are mocked in the suite.
 

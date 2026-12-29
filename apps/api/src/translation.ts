@@ -65,10 +65,141 @@ async function translate(text: string, from: Language, to: Language, names: stri
 
 export function translateQuestion(text: string, from: Language) {
   // The Indic decimal blocks below all start at hexadecimal ...66 or ...E6.
-  const digits = text.replace(/[०-९০-৯੦-੯૦-૯୦-୯௦-௯౦-౯೦-೯൦-൯]/g, (d) =>
-    String((d.charCodeAt(0) & 15) - 6),
-  )
+  const digits = text
+    .replace(/[٠-٩۰-۹]/g, (d) => String(d.charCodeAt(0) & 15))
+    .replace(/[०-९০-৯੦-੯૦-૯୦-୯௦-௯౦-౯೦-೯൦-൯]/g, (d) => String((d.charCodeAt(0) & 15) - 6))
   return translate(digits, from, 'en-IN', [])
+}
+
+// Local labels keep a spending breakdown usable even when translation is off.
+const categories = [
+  'Food',
+  'Transport',
+  'Shopping',
+  'Bills',
+  'Health',
+  'Entertainment',
+  'Other',
+] as const
+const categoryPattern = new RegExp(`\\b(${categories.join('|')})(?= ₹)`, 'g')
+const breakdownLabels: Partial<Record<Language, Record<(typeof categories)[number], string>>> = {
+  'te-IN': {
+    Food: 'ఆహారం',
+    Transport: 'రవాణా',
+    Shopping: 'షాపింగ్',
+    Bills: 'బిల్లులు',
+    Health: 'ఆరోగ్యం',
+    Entertainment: 'వినోదం',
+    Other: 'ఇతర',
+  },
+  'kn-IN': {
+    Food: 'ಆಹಾರ',
+    Transport: 'ಸಾರಿಗೆ',
+    Shopping: 'ಖರೀದಿ',
+    Bills: 'ಬಿಲ್\u200cಗಳು',
+    Health: 'ಆರೋಗ್ಯ',
+    Entertainment: 'ಮನರಂಜನೆ',
+    Other: 'ಇತರೆ',
+  },
+  'ml-IN': {
+    Food: 'ഭക്ഷണം',
+    Transport: 'ഗതാഗതം',
+    Shopping: 'ഷോപ്പിംഗ്',
+    Bills: 'ബില്ലുകൾ',
+    Health: 'ആരോഗ്യം',
+    Entertainment: 'വിനോദം',
+    Other: 'മറ്റുള്ളവ',
+  },
+  'mr-IN': {
+    Food: 'अन्न',
+    Transport: 'प्रवास',
+    Shopping: 'खरेदी',
+    Bills: 'बिले',
+    Health: 'आरोग्य',
+    Entertainment: 'मनोरंजन',
+    Other: 'इतर',
+  },
+  'bn-IN': {
+    Food: 'খাবার',
+    Transport: 'পরিবহন',
+    Shopping: 'কেনাকাটা',
+    Bills: 'বিল',
+    Health: 'স্বাস্থ্য',
+    Entertainment: 'বিনোদন',
+    Other: 'অন্যান্য',
+  },
+  'gu-IN': {
+    Food: 'ખોરાક',
+    Transport: 'પરિવહન',
+    Shopping: 'ખરીદી',
+    Bills: 'બિલ',
+    Health: 'આરોગ્ય',
+    Entertainment: 'મનોરંજન',
+    Other: 'અન્ય',
+  },
+  'pa-IN': {
+    Food: 'ਖਾਣਾ',
+    Transport: 'ਆਵਾਜਾਈ',
+    Shopping: 'ਖਰੀਦਦਾਰੀ',
+    Bills: 'ਬਿੱਲ',
+    Health: 'ਸਿਹਤ',
+    Entertainment: 'ਮਨੋਰੰਜਨ',
+    Other: 'ਹੋਰ',
+  },
+  'od-IN': {
+    Food: 'ଖାଦ୍ୟ',
+    Transport: 'ପରିବହନ',
+    Shopping: 'କିଣାକିଣି',
+    Bills: 'ବିଲ୍',
+    Health: 'ସ୍ୱାସ୍ଥ୍ୟ',
+    Entertainment: 'ମନୋରଞ୍ଜନ',
+    Other: 'ଅନ୍ୟାନ୍ୟ',
+  },
+  'as-IN': {
+    Food: 'খাদ্য',
+    Transport: 'যাতায়াত',
+    Shopping: 'কিনা-বেচা',
+    Bills: 'বিল',
+    Health: 'স্বাস্থ্য',
+    Entertainment: 'মনোৰঞ্জন',
+    Other: 'অন্যান্য',
+  },
+  'ur-IN': {
+    Food: 'کھانا',
+    Transport: 'سفر',
+    Shopping: 'خریداری',
+    Bills: 'بل',
+    Health: 'صحت',
+    Entertainment: 'تفریح',
+    Other: 'دیگر',
+  },
+  'ne-IN': {
+    Food: 'खाना',
+    Transport: 'यातायात',
+    Shopping: 'किनमेल',
+    Bills: 'बिल',
+    Health: 'स्वास्थ्य',
+    Entertainment: 'मनोरञ्जन',
+    Other: 'अन्य',
+  },
+  'kok-IN': {
+    Food: 'जेवण',
+    Transport: 'प्रवास',
+    Shopping: 'खरेदी',
+    Bills: 'बिलां',
+    Health: 'भलायकी',
+    Entertainment: 'करमणूक',
+    Other: 'हेर',
+  },
+  'sa-IN': {
+    Food: 'भोजनम्',
+    Transport: 'यात्रा',
+    Shopping: 'क्रयः',
+    Bills: 'देयकानि',
+    Health: 'स्वास्थ्यम्',
+    Entertainment: 'मनोरञ्जनम्',
+    Other: 'अन्यत्',
+  },
 }
 
 // Register ledger-sourced strings at interpolation, not by trying to infer
@@ -87,9 +218,14 @@ export function answerRenderer(target: Language, ai: boolean) {
       }
       const [, , , spending, income] = languages[target]
       return restore(
-        text.replace(/^(Spending|Income)(?=:| ·)/gm, (label) =>
-          label === 'Spending' ? spending : income,
-        ),
+        text
+          .replace(
+            categoryPattern,
+            (label) => breakdownLabels[target]?.[label as (typeof categories)[number]] ?? label,
+          )
+          .replace(/^(Spending|Income)(?=:| ·)/gm, (label) =>
+            label === 'Spending' ? spending : income,
+          ),
       )
     },
   }

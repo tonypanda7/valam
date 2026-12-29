@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
-// Exercise the source controller without a running API, database, build or Sarvam key.
+// Exercise the source controller without a running API, database or Sarvam key.
 const source = new URL('../apps/api/src/finance.ts', import.meta.url)
 const require = createRequire(source)
 const ts = require('typescript')
@@ -15,6 +15,7 @@ const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
 })
 const settings = { voice: true, language: 'od-IN' }
 function load(id) {
+  if (id === './shared/languages') return require('../dist/shared/languages.js')
   if (id === './accounts') return { current: async () => ({ settings }) }
   if (id === './imports')
     return {

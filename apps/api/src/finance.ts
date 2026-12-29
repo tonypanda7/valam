@@ -6,7 +6,7 @@ import { ledger } from './ledger'
 import { day, fail } from './imports'
 import { plans } from './schema'
 import { finish, type StatementIdentity } from './statement-pdf'
-import { languages, locale } from './shared/languages'
+import { languages, locale, readAloudSupported } from './shared/languages'
 import { scriptOf } from './scripts'
 import { bankNameFor } from './sms/banks'
 
@@ -284,7 +284,10 @@ export class Finance {
     const form = new FormData()
     form.append('file', file, filename)
     form.append('model', 'saaras:v4')
-    form.append('language_code', 'unknown')
+    form.append(
+      'language_code',
+      readAloudSupported(locale(settings.language)) ? 'unknown' : settings.language,
+    )
     const result = await sarvam('speech-to-text', form)
     return { text: z.string().min(1).parse(result.transcript) }
   }
@@ -294,6 +297,7 @@ export class Finance {
     if (!settings.voice) fail('Enable voice in Profile first.')
     const { text } = z.object({ text: z.string().trim().min(1).max(1200) }).parse(body)
     const language = scriptOf(text, settings.language)
+    if (!readAloudSupported(language)) fail('Read aloud is unavailable in this language.')
     const result = await sarvam('text-to-speech', {
       model: 'bulbul:v4-flash',
       target_language_code: language,

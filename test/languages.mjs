@@ -35,7 +35,7 @@ finance.sarvam = async (path, body) => {
     translated_text: body.input.replace('Spending', languages[body.target_language_code][3]),
   }
 }
-assert.equal(languageCodes.filter((code) => code !== 'en-IN').length, 10)
+assert.equal(languageCodes.filter((code) => code !== 'en-IN').length, 15)
 for (const code of languageCodes) {
   const [, spend, income, spendLabel, incomeLabel] = languages[code]
   for (const [sample, label, total] of [
@@ -50,6 +50,7 @@ for (const code of languageCodes) {
     const reply = await renderer.render(plan(route.question, code, renderer))
     assert(reply.includes(label) && reply.includes(total), `${code}: ${reply}`)
     assert.equal(scriptOf(reply, code), code)
+    if (code !== 'en-IN') assert.doesNotMatch(reply, /Food|Spending|Income/)
   }
   assert.equal(sent.length, 0)
 }
@@ -86,6 +87,10 @@ finance.sarvam = async (_, body) => {
   return { translated_text: 'Save 71001 monthly for 71002 months' }
 }
 assert.equal(await translateQuestion('₹৫০০ সঞ্চয় ৬ মাস', 'bn-IN'), 'Save ₹500 monthly for 6 months')
+assert.equal(
+  await translateQuestion('₹۵۰۰ ہر ماہ ۶ ماہ', 'ur-IN'),
+  'Save ₹500 monthly for 6 months',
+)
 console.log(
-  'PASS ten Indian languages + English, private fields, native digits and translation integrity',
+  'PASS 15 Indian languages + English, private fields, native digits and translation integrity',
 )

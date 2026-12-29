@@ -6,7 +6,7 @@ import { Landmark, ReceiptText } from 'lucide-react-native'
 import { Entry, Goal, money, paise, Profile, request, signed, Summary } from './data'
 import { Button, Field, Item, Link, Note, T, useUI } from './ui'
 import { Choices, useTask } from './Tools'
-import { languages, locale, languageCodes, needsTranslation } from '../../api/src/shared/languages'
+import { languages, locale, languageCodes, needsTranslation, readAloudSupported } from '../../api/src/shared/languages'
 import { bankNames, bankNameFor } from '../../api/src/sms/banks'
 
 type Data = { data: Summary }
@@ -34,7 +34,7 @@ export function Preferences({
   const { run, error, pending } = useTask()
   return (
     <>
-      <T style={s.bold}>Answer language</T>
+      <T style={s.bold}>Answer language · 15 Indian languages + English</T>
       <Choices
         items={languageCodes.map((code) => languages[code][0])}
         value={languages[locale(settings.language)][0]}
@@ -42,6 +42,9 @@ export function Preferences({
       />
       {needsTranslation(locale(settings.language)) && (
         <T style={s.sub}>Ask uses Sarvam Translate for free-form questions and replies. With AI off, use the two local starter questions or ask in English.</T>
+      )}
+      {!readAloudSupported(locale(settings.language)) && (
+        <T style={s.sub}>Read aloud is unavailable for this language.</T>
       )}
       <T style={s.sub}>Optional Sarvam services · choose what you share</T>
       <Toggle

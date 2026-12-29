@@ -24,6 +24,23 @@ export const languages = {
   'gu-IN': ['ગુજરાતી', 'આ મહિને મેં કેટલો ખર્ચ કર્યો?', 'આ મહિને મારી આવક કેટલી છે?', 'ખર્ચ', 'આવક'],
   'pa-IN': ['ਪੰਜਾਬੀ', 'ਇਸ ਮਹੀਨੇ ਮੈਂ ਕਿੰਨਾ ਖਰਚ ਕੀਤਾ?', 'ਇਸ ਮਹੀਨੇ ਮੇਰੀ ਆਮਦਨ ਕਿੰਨੀ ਹੈ?', 'ਖਰਚ', 'ਆਮਦਨ'],
   'od-IN': ['ଓଡ଼ିଆ', 'ଏହି ମାସରେ ମୁଁ କେତେ ଖର୍ଚ୍ଚ କରିଛି?', 'ଏହି ମାସରେ ମୋର ଆୟ କେତେ?', 'ଖର୍ଚ୍ଚ', 'ଆୟ'],
+  'as-IN': ['অসমীয়া', 'এই মাহত মই কিমান খৰচ কৰিলোঁ?', 'এই মাহত মোৰ আয় কিমান?', 'খৰচ', 'আয়'],
+  'ur-IN': [
+    'اردو',
+    'اس مہینے میں نے کتنا خرچ کیا؟',
+    'اس مہینے میری آمدنی کتنی ہے؟',
+    'خرچ',
+    'آمدنی',
+  ],
+  'ne-IN': ['नेपाली', 'यो महिना मैले कति खर्च गरेँ?', 'यो महिना मेरो आम्दानी कति छ?', 'खर्च', 'आम्दानी'],
+  'kok-IN': [
+    'कोंकणी',
+    'ह्या म्हयन्यांत हांवें कितलो खर्च केलो?',
+    'ह्या म्हयन्यांत म्हजी कमाई कितली?',
+    'खर्च',
+    'कमाई',
+  ],
+  'sa-IN': ['संस्कृतम्', 'अस्मिन् मासे मया कियत् धनं व्ययितम्?', 'अस्मिन् मासे मम आयः कियान्?', 'व्ययः', 'आयः'],
 } as const
 export type Language = keyof typeof languages
 export const languageCodes = Object.keys(languages) as [Language, ...Language[]]
@@ -31,3 +48,6 @@ export function locale(value: string): Language {
   return Object.prototype.hasOwnProperty.call(languages, value) ? (value as Language) : 'en-IN'
 }
 export const needsTranslation = (code: Language) => !['en-IN', 'ta-IN', 'hi-IN'].includes(code)
+
+export const readAloudSupported = (code: Language) =>
+  !['as-IN', 'ur-IN', 'ne-IN', 'kok-IN', 'sa-IN'].includes(code)

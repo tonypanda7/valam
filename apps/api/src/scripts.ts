@@ -10,11 +10,16 @@ const scripts = {
   'gu-IN': /\p{Script=Gujarati}/u,
   'pa-IN': /\p{Script=Gurmukhi}/u,
   'od-IN': /\p{Script=Oriya}/u,
+  'ur-IN': /\p{Script=Arabic}/u,
 }
 export function scriptOf(text: string, preference: string): Language {
   for (const [code, script] of Object.entries(scripts)) {
-    if (script.test(text))
-      return code === 'hi-IN' && preference === 'mr-IN' ? 'mr-IN' : locale(code)
+    if (!script.test(text)) continue
+    // Shared scripts alone cannot distinguish these languages.
+    if (code === 'hi-IN' && ['mr-IN', 'ne-IN', 'kok-IN', 'sa-IN'].includes(preference))
+      return locale(preference)
+    if (code === 'bn-IN' && preference === 'as-IN') return 'as-IN'
+    return locale(code)
   }
   return 'en-IN'
 }

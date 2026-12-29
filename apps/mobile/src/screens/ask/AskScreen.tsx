@@ -26,7 +26,7 @@ import { KeyboardAvoidingView, useKeyboardState } from 'react-native-keyboard-co
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTheme } from '../../theme/ThemeContext'
 import { useAuth } from '../../hooks/useauth'
-import { languages, locale } from '../../../../api/src/shared/languages'
+import { languages, locale, readAloudSupported } from '../../../../api/src/shared/languages'
 import { request } from '../../data'
 
 type Message = { role: 'user' | 'assistant'; content: string; createdAt: string }
@@ -360,7 +360,7 @@ export default function AskScreen() {
               >
                 {m.content}
               </Text>
-              {m.role === 'assistant' && user.settings.voice && (
+              {m.role === 'assistant' && user.settings.voice && readAloudSupported(language) && (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={speaking === i ? 'Stop audio' : 'Read aloud'}
