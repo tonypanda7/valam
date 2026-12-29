@@ -15,7 +15,7 @@ Development runs a dedicated PostgreSQL instance on port 55440 with data under `
 
 ## Demo
 
-1. Home → Sync SMS. On the browser paste `examples/alerts.txt` and sync. The phone reads its inbox instead. For reconciliation demos use the same dates in both example files. Bank dates and times are interpreted in IST.
+1. Settings → Sync SMS. On the browser paste `examples/alerts.txt` and sync. The phone reads its inbox instead. For reconciliation demos use the same dates in both example files. Bank dates and times are interpreted in IST.
 2. Import `examples/reconciliation.csv`. Importing again adds zero. Open **Import history & coverage** for balance checks, account names and source deletion.
 3. Open **Campus Cafe** → **Edit details & link payments**, select **Friend**, confirm reimbursement. ₹2,400 paid − ₹1,800 returned = ₹600 personal spending. Linking attributes the offset to the original expense date. An incoming payment can only offset one expense; own transfers must match in full.
 4. **Ask** is a personal finance chat. Try “Where does my money go this month?”, “What bills are due soon?” or “Can I afford a ₹5,000 purchase?”. Figures come from the signed-in member's ledger in paise; see `apps/api/src/ask.ts`.
@@ -33,7 +33,7 @@ npm run install:usb
 
 This builds a debug-key-signed test APK with a bundled JS app for arm64 phones. Set `VALAM_ABI=arm64-v8a,x86_64` to include an emulator. The app uses `adb reverse` to reach the computer’s API on port 3200. USB debugging must be authorized. After reconnecting, restore the tunnel with `adb reverse tcp:3200 tcp:3200`. Set `ANDROID_SERIAL` if multiple devices are attached.
 
-To check inbox sync, open Home → **Sync SMS**. Grant SMS permission on the phone. Repeat the sync and verify zero new entries.
+To check inbox sync, open Settings → **Sync SMS**. Grant SMS permission on the phone. Repeat the sync and verify zero new entries.
 
 ## Import contracts
 
@@ -43,7 +43,9 @@ Choose PDF or CSV in **Import statement**. Valam reads the account suffix and is
 
 Multi-line passbook rows can end with a labelled reference below the date and amounts. Valam checks opening and closing balances where supplied in this layout. It separates UPI remarks from names, skips payment-app boilerplate and uses clear notes such as `gym` (Health) or `dress` (Shopping) before merchant history or AI classification. Credits retain their positive amount regardless of purpose. A timestamp in the narration is used only when its date agrees with the statement date.
 
-Android checks up to 2,000 inbox messages over 90 days before sending matching alerts. The server checks sender/content again and deduplicates by SMS ID and bank payment key. Common field rules extract movements, integer paise, balances, visible account digits, parties, references and timestamps. Failed or scheduled payments are excluded. Only unresolved alerts go to Sarvam 105B for extraction, with source amount and direction checks before storage. Merchant categorization is separate and can use Sarvam. Receipt timestamps are stored separately; an absent bank time is not displayed as a known transaction time.
+Android checks sender IDs locally and passes at most 2,000 recognized bank messages from the last 90 days to the on-device parser. Manual, daily and pasted sync use the same filter. The parser checks the full message for OTPs and credential wording before removing footers. It skips unknown senders, failed or scheduled payments, and unclear amounts or directions. Use a statement for missed payments.
+
+`POST /sms/sync` accepts only structured `payments`: sync ID, bank sender code, receipt timestamp, amount in paise, direction, last 2–4 account digits, balance, a restricted payee label, payment reference, merchant-payment flag and printed bank date/time when available. It rejects raw message bodies and extra fields. No raw SMS is uploaded for remote extraction. Payee names may be processed by Sarvam for cleanup or categorization. Receipt timestamps remain separate from payment times. Update the Android APK along with the server; older clients used a different payload.
 
 The browser and iOS accept pasted alerts with the sender ID in brackets, one per line, e.g. `[AD-HDFCBK-S] INR 600.00 debited`.
 

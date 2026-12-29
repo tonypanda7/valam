@@ -6,13 +6,7 @@ type Payment = {
   paise: number
 }
 
-// Only accept labelled bank identifiers, never phone numbers or amounts.
-export function bankReference(text: string) {
-  const token = text.match(
-    /\b(?:UPI(?:\/P2[AMP])?|RRN|UTR|IMPS|NEFT|REF(?:ERENCE)?)(?:\s*(?:REF|NO|ID|NUM(?:BER)?))*[. :#/-]+([A-Z0-9]{12,22})\b/i,
-  )?.[1]
-  return token && /\d{6}/.test(token) ? token.toUpperCase() : null
-}
+export { bankReference } from './sms/fields'
 const istDay = (date: Date) => Math.floor((+date + 19800000) / 86400000)
 export function paymentKey(p: Payment) {
   if (

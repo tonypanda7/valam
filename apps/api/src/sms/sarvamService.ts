@@ -306,12 +306,16 @@ export const chunk_prompt_call = async (sms: SmsInput[]): Promise<Parsed> => {
 }
 
 export const concurrentSarvamCall = async (
-  sms: SmsInput[],
+  sms: (SmsInput | { id: string; transaction: ParesedTransaction })[],
   onchunkparsed?: (parsed: Map<string, ParesedTransaction | null>) => Promise<void>,
 ): Promise<Map<string, ParesedTransaction | null>> => {
   const results = new Map<string, ParesedTransaction | null>()
   const unresolved: SmsInput[] = []
   for (const message of sms) {
+    if ('transaction' in message) {
+      results.set(message.id, message.transaction)
+      continue
+    }
     const parsed = extractSms(message.body)
     if (parsed) results.set(message.id, parsed)
     else unresolved.push(message)

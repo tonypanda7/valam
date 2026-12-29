@@ -21,8 +21,8 @@ WORKDIR /app/apps/mobile
 COPY apps/mobile/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY apps/mobile ./
-# Metro imports the bank directory and SMS filters from this sibling directory.
-COPY apps/api/src/sms/banks.ts apps/api/src/sms/filter.ts ../api/src/sms/
+# Only the dependency-free, on-device SMS parser is shared with Metro.
+COPY apps/api/src/sms/banks.ts apps/api/src/sms/filter.ts apps/api/src/sms/fields.ts apps/api/src/sms/upload.ts ../api/src/sms/
 ENV NODE_ENV=production EXPO_NO_DOTENV=1 EXPO_PUBLIC_API_URL=/api CI=1
 RUN npx expo export --platform web --max-workers 2
 

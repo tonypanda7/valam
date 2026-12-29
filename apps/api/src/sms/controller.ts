@@ -5,15 +5,42 @@ import { jobs } from './events'
 import { syncSmsForUser } from './smsSyncService'
 import { resolveAlert, reviews } from './review'
 import { classifyTransaction } from './classificationServices'
+import { bankSenderCodes } from './banks'
+import { clockToken, dateToken } from './fields'
+import { isPaymentName } from './upload'
 
-const input = z.object({
-  messages: z
+// Reject old raw-message payloads and extra fields before queuing any work.
+const input = z.strictObject({
+  payments: z
     .array(
-      z.object({
-        smsId: z.string().min(1).max(100),
-        smsBody: z.string().min(1).max(16000),
-        sender: z.string().min(1).max(100),
+      z.strictObject({
+        smsId: z.string().regex(/^(?:\d{1,20}|[a-f0-9]{64})$/),
+        sender: z.enum(bankSenderCodes),
         timeStamp: z.int().positive().max(8640000000000000),
+        type: z.enum(['EXPENSE', 'INCOME']),
+        amount: z.int().positive().max(5_000_000_000),
+        accountNumber: z
+          .string()
+          .regex(/^\d{2,4}$/)
+          .nullable(),
+        balance: z.int().nonnegative().nullable(),
+        description: z.string().refine(isPaymentName).nullable(),
+        reference: z
+          .string()
+          .regex(/^[A-Z0-9]{12,22}$/)
+          .regex(/\d{6}/)
+          .nullable(),
+        merchantPayment: z.boolean(),
+        bankDate: z
+          .string()
+          .max(20)
+          .refine((s) => s.match(dateToken)?.[0] === s)
+          .nullable(),
+        bankClock: z
+          .string()
+          .max(16)
+          .refine((s) => s.match(clockToken)?.[0].trim() === s)
+          .nullable(),
       }),
     )
     .min(1)
@@ -45,7 +72,7 @@ export class Sms {
   @Post('sync')
   async sync(@Headers('authorization') auth: string, @Body() body: unknown) {
     const { id } = await current(auth)
-    const { messages } = input.parse(body)
+    const { payments } = input.parse(body)
     const existing = jobs.get(id)
     if (existing?.running) return existing
     if (this.running >= 3)
@@ -53,12 +80,12 @@ export class Sms {
     this.running++
     const status = { running: true, success: 0, skipped: 0, failed: 0 }
     jobs.set(id, status)
-    void syncSmsForUser(id, messages)
+    void syncSmsForUser(id, payments)
       .then(({ success, skipped, failed }) => {
         Object.assign(status, { success, skipped, failed })
       })
       .catch(() => {
-        status.failed = messages.length - status.success
+        status.failed = payments.length - status.success
       })
       .finally(() => {
         this.running--

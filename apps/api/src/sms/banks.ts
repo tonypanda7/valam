@@ -38,6 +38,7 @@ const directory = {
 }
 
 export const bankNames = Object.keys(directory).sort()
+export const bankSenderCodes = Object.values(directory).flat()
 // IFSC prefixes are separate from the approved SMS sender aliases.
 export function bankFromIfsc(code: string) {
   return ifscBanks[code.toUpperCase().slice(0, 4)]
@@ -88,11 +89,17 @@ export function bankNameFor(value: string) {
   return aliases.get(value.trim().replace(/\s+/g, ' ').toUpperCase())
 }
 
-export function bankFromSender(sender: string) {
+export function senderCode(sender: string) {
   const id = sender
     .trim()
     .toUpperCase()
     .replace(/^[A-Z]{2}-/, '')
     .replace(/-[ST]$/, '')
-  return bankNameFor(id)
+  // Display names are accepted in statement headings, never as SMS identities.
+  return bankSenderCodes.includes(id) ? id : undefined
+}
+
+export function bankFromSender(sender: string) {
+  const code = senderCode(sender)
+  return code && aliases.get(code)
 }

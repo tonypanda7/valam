@@ -3,10 +3,23 @@ import { AppState, PermissionsAndroid, Platform } from 'react-native'
 import { useQueryClient } from '@tanstack/react-query'
 import { requireOptionalNativeModule } from 'expo'
 import * as SecureStore from 'expo-secure-store'
-import { isBankAlert } from '../../../api/src/sms/filter'
+import { bankSenderCodes } from '../../../api/src/sms/banks'
+import { smsUpload, type RawSms } from '../../../api/src/sms/upload'
 import { request, type Profile } from '../data'
 
-export type RawSms = { smsId: string; smsBody: string; sender: string; timeStamp: number }
+export function readBankInbox() {
+  const reader = requireOptionalNativeModule<{ bankInbox: (codes: string[]) => Promise<RawSms[]> }>(
+    'BankAlerts',
+  )
+  if (!reader?.bankInbox) throw Error('Install the updated Android APK to sync your inbox.')
+  return reader.bankInbox(bankSenderCodes)
+}
+
+export async function syncPayments<T>(messages: RawSms[]) {
+  const payload = smsUpload(messages)
+  return payload ? request<T>('sms/sync', 'POST', payload) : null
+}
+
 export const syncPreference = (id: string) => `dailySync.${id}`
 export function useDailySync(profile?: Profile | null) {
   const client = useQueryClient()
@@ -29,17 +42,13 @@ export function useDailySync(profile?: Profile | null) {
         )
           return
         if (!(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS))) return
-        const reader = requireOptionalNativeModule<{ inbox: () => Promise<RawSms[]> }>('BankAlerts')
-        if (!reader?.inbox) return
-        const messages = (await reader.inbox())
+        const messages = (await readBankInbox())
           .slice(0, 500)
-          .filter((m) => m.timeStamp >= +now - 7 * 86400000 && isBankAlert(m.sender, m.smsBody))
+          .filter((m) => m.timeStamp >= +now - 7 * 86400000)
         if (stopped || client.getQueryData<Profile>(['profile'])?.id !== id) return
-        if (messages.length) {
-          const status = await request('sms/sync', 'POST', { messages })
-          if (stopped) return
-          client.setQueryData(['sms-status', email], status)
-        }
+        const status = await syncPayments(messages)
+        if (stopped) return
+        if (status) client.setQueryData(['sms-status', email], status)
         await SecureStore.setItemAsync(key + '.last', day)
       } catch {
         console.warn('Daily sync unavailable; retry on resume.')

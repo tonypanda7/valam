@@ -15,6 +15,7 @@ delete process.env.SMTP_URL
 delete process.env.MAIL_FROM
 const { createApp } = require('../apps/api/dist/main.js')
 const { Accounts } = require('../apps/api/dist/accounts.js')
+const { smsUpload } = require('../apps/api/dist/sms/upload.js')
 const api = await createApp()
 const accounts = new Accounts()
 const users = []
@@ -44,13 +45,21 @@ try {
   const [me, other] = users
   const secondSession = `Bearer ${(await accounts.login(credentials)).token}`
   const large = { padding: 'a'.repeat(70_000) }
+  const sms = {
+    smsId: '123',
+    sender: 'AD-HDFCBK-S',
+    smsBody: 'INR 45 debited from A/c XX3210 to Campus Cafe',
+    timeStamp: Date.now(),
+  }
+  const payload = smsUpload([sms])
   assert.equal((await send('/ask', me, large)).statusCode, 413)
-  assert.equal((await send('/sms/sync', me, large)).statusCode, 400)
-  assert.equal((await send('/sms/sync', me, {})).statusCode, 400)
+  assert.equal((await send('/sms/sync', me, { ...large, messages: [sms] })).statusCode, 400)
+  const extra = { payments: [{ ...payload.payments[0], smsBody: sms.smsBody }] }
+  assert.equal((await send('/sms/sync', me, extra)).statusCode, 400)
   const limited = await send('/sms/sync', secondSession, {}, '192.0.2.2')
   assert.equal(limited.statusCode, 429)
   assert.ok(Number(limited.headers['retry-after']) > 0)
-  assert.equal((await send('/sms/sync', other, {})).statusCode, 400)
+  assert.equal((await send('/sms/sync', other, payload)).statusCode, 201)
   assert.equal((await send('/sms/status', me)).statusCode, 200)
   for (let i = 0; i < 5; i++)
     assert.equal((await send('/imports', me, { data: '' })).statusCode, 400)
@@ -60,6 +69,10 @@ try {
     assert.equal((await send('/account/forgot', null, {})).statusCode, 400)
   assert.equal((await send('/account/login', null, {})).statusCode, 429)
   assert.equal((await send('/ledger', me)).statusCode, 200)
+  assert.equal((await send('/sms/status', other)).json().success, 1)
+  const [payment] = (await send('/ledger', other)).json().rows
+  assert.equal(payment.paise, -4500)
+  assert.equal(payment.timeSource, 'receipt')
   const ip = '192.0.2.3'
   for (let i = 0; i < 100; i++)
     assert.equal((await send('/unknown', null, undefined, ip)).statusCode, 404)

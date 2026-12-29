@@ -7,14 +7,10 @@ import { classifyTransaction } from './classificationServices'
 import { bankReference } from '../reconcile'
 import { isBankAlert as isSMS } from './filter'
 import { postingTime } from './extract'
+import type { RawSms, SmsPayment } from './upload'
 export { isSMS }
 export { isBankSender } from './filter'
-export interface RawSms {
-  smsBody: string
-  smsId: string
-  sender: string
-  timeStamp: number
-}
+export type { RawSms }
 
 export interface SmsSyncResult {
   success: number
@@ -24,13 +20,13 @@ export interface SmsSyncResult {
   errors: string[]
 }
 
-export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
+export const syncSmsForUser = async (userId: string, messages: (RawSms | SmsPayment)[]) => {
   const result: SmsSyncResult = { success: 0, skipped: 0, pending: 0, failed: 0, errors: [] }
 
   if (messages.length === 0) return result
-  console.log(`[SmsSync] ${messages.length} raw SMS received`)
-
-  const bankSms = messages.filter((m) => isSMS(m.sender, m.smsBody))
+  const bankSms = messages.filter((m) =>
+    'smsBody' in m ? isSMS(m.sender, m.smsBody) : bankFromSender(m.sender),
+  )
   const filteredSms = messages.length - bankSms.length
   result.skipped += filteredSms
 
@@ -55,7 +51,22 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
 
   try {
     const processed = await concurrentSarvamCall(
-      newSms.map((m) => ({ id: m.smsId, body: m.smsBody, sender: m.sender })),
+      newSms.map((m) =>
+        'smsBody' in m
+          ? { id: m.smsId, body: m.smsBody, sender: m.sender }
+          : {
+              id: m.smsId,
+              transaction: {
+                type: m.type,
+                amount: m.amount,
+                accountNumber: m.accountNumber,
+                balance: m.balance,
+                description: m.description ?? (m.type === 'INCOME' ? 'Credit' : 'Debit'),
+                dateTime: null,
+                bankName: null,
+              },
+            },
+      ),
       async (parsed) => {
         const names = await payeeNames([...parsed.values()].map((r) => r?.description ?? ''))
         let index = 0
@@ -68,7 +79,10 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
           try {
             const sms = newSms.find((m) => m.smsId === smsId)!
             const deviceDate = new Date(sms.timeStamp)
-            const { recordedAt: finalDate, timeSource } = postingTime(sms.smsBody, deviceDate)
+            const { recordedAt: finalDate, timeSource } = postingTime(
+              'smsBody' in sms ? sms.smsBody : sms,
+              deviceDate,
+            )
             const bankName = bankFromSender(sms.sender)!
             const accountNumber = transaction.accountNumber?.replace(/\D/g, '').slice(-4) || '0000'
             const savedTransaction = await prisma.transaction.create({
@@ -78,7 +92,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                 accountNumber,
                 balance: transaction.balance,
                 smsId,
-                reference: bankReference(sms.smsBody),
+                reference: 'smsBody' in sms ? bankReference(sms.smsBody) : sms.reference,
                 type: transaction.type,
                 amount: transaction.amount,
                 description: transaction.description,
@@ -108,7 +122,7 @@ export const syncSmsForUser = async (userId: string, messages: RawSms[]) => {
                   userId,
                   savedTransaction.id,
                   savedTransaction.description,
-                  sms.smsBody,
+                  'smsBody' in sms ? sms.smsBody : sms.merchantPayment ? 'UPI/P2M/' : '',
                 ).catch(() => console.warn('[SmsSync] Classification failed')),
               )
               if (classifications.length >= 4) await Promise.all(classifications.splice(0))

@@ -13,8 +13,7 @@ import {
   Switch,
 } from 'react-native'
 import * as SecureStore from 'expo-secure-store'
-import { syncPreference, type RawSms } from './hooks/useDailySync'
-import { requireOptionalNativeModule } from 'expo'
+import { readBankInbox, syncPayments, syncPreference } from './hooks/useDailySync'
 import { randomUUID, digestStringAsync, CryptoDigestAlgorithm } from 'expo-crypto'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDocumentAsync } from 'expo-document-picker'
@@ -28,7 +27,7 @@ import {
 import { Check, Wallet, Landmark, Mic } from 'lucide-react-native'
 import { Entry, money, paise, Profile, request, Summary, signed } from './data'
 import { readBinary, readCsv } from './device'
-import { isBankAlert } from '../../api/src/sms/filter'
+import type { RawSms } from '../../api/src/sms/upload'
 import { Button, Field, Item, Link, Note, T, useUI } from './ui'
 
 type Done = { done: (message: string) => void }
@@ -178,7 +177,12 @@ export function Cash({ done, profile }: Done & { profile: Profile }) {
         value={value}
         onChangeText={amount}
       />
-      <Field label="Description" value={merchant} placeholder="Campus café" onChangeText={describe} />
+      <Field
+        label="Description"
+        value={merchant}
+        placeholder="Campus café"
+        onChangeText={describe}
+      />
       {!income && (
         <Choices
           items={['Food', 'Transport', 'Shopping', 'Health', 'Bills', 'Other']}
@@ -207,9 +211,17 @@ export function Cash({ done, profile }: Done & { profile: Profile }) {
   )
 }
 type Preview = Entry & { match?: string; candidates: Entry[]; reference: string }
-type SyncState = { running: boolean; success: number; skipped: number; failed: number; reviews?: Preview[] }
-const paymentDate = (r: Entry) => new Date(Date.parse(r.recordedAt) + 19800000).toISOString().slice(0, 10)
-const paymentLabel = (r: Entry) => [r.merchant, paymentDate(r), `•• ${r.account}`, r.reference].filter(Boolean).join(' · ')
+type SyncState = {
+  running: boolean
+  success: number
+  skipped: number
+  failed: number
+  reviews?: Preview[]
+}
+const paymentDate = (r: Entry) =>
+  new Date(Date.parse(r.recordedAt) + 19800000).toISOString().slice(0, 10)
+const paymentLabel = (r: Entry) =>
+  [r.merchant, paymentDate(r), `•• ${r.account}`, r.reference].filter(Boolean).join(' · ')
 export function SmsSync({ profile }: { profile: Profile }) {
   const { s } = useUI()
   const [daily, setDaily] = useState(false)
@@ -233,24 +245,25 @@ export function SmsSync({ profile }: { profile: Profile }) {
   })
   const job = status.data
   async function submit(messages: RawSms[]) {
-    const bank = messages.filter((m) => isBankAlert(m.sender, m.smsBody))
-    if (!bank.length) throw Error('No matching bank alerts. Check the sender ID and SMS permission.')
-    const result = await request<SyncState>('sms/sync', 'POST', { messages: bank })
+    const result = await syncPayments<SyncState>(messages)
+    if (!result) throw Error('No clear bank payments found. You can import a statement instead.')
     client.setQueryData(key, { ...job, ...result })
     await status.refetch()
   }
   async function sync() {
-    const native = requireOptionalNativeModule<{ inbox: () => Promise<RawSms[]> }>('BankAlerts')
-    if (!native?.inbox) throw Error('Install the updated Android APK to sync your inbox.')
     if ((await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS)) !== 'granted')
       throw Error('Allow SMS access in Android Settings to sync.')
-    await submit(await native.inbox())
+    await submit(await readBankInbox())
   }
   return (
     <>
       <T style={s.sub}>
-        Sync the last 90 days. Valam reads bank alerts with rules first. Sarvam handles
-        unclear alerts and helps categorize payments.
+        {Platform.OS === 'android'
+          ? 'Valam checks up to 90 days of bank alerts on this device. '
+          : ''}
+        Personal messages and OTPs are filtered on this device. Only payment details and a sync ID
+        go to Valam, never the full SMS. Sarvam may process payee names for categorization. You can
+        skip SMS sync and import a statement instead.
       </T>
       {job && (
         <View style={[s.card, { marginVertical: 16 }]}>
@@ -258,21 +271,33 @@ export function SmsSync({ profile }: { profile: Profile }) {
           <T>
             {job.success} imported · {job.skipped} skipped · {job.failed} failed
           </T>
-          {!!job.failed && <T style={s.sub}>Check the server’s SMS model connection, then retry.</T>}
+          {!!job.failed && (
+            <T style={s.sub}>Check the server’s SMS model connection, then retry.</T>
+          )}
         </View>
       )}
       <Note value={error || status.error?.message || ''} />
-      {job?.reviews?.map(alert => (
+      {job?.reviews?.map((alert) => (
         <View key={alert.id} style={[s.card, { marginVertical: 10 }]}>
-          <T style={s.bold}>{signed(alert.paise)} · {paymentLabel(alert)}</T>
+          <T style={s.bold}>
+            {signed(alert.paise)} · {paymentLabel(alert)}
+          </T>
           <T style={s.sub}>This SMS is not counted yet. Is it a statement payment?</T>
-          {[...alert.candidates.map(c => ({ choice: c.id, label: paymentLabel(c) })),
-            { choice: 'new', label: 'Keep separate' }].map(({ choice, label }) => (
-            <Link key={choice} label={label} action={() => run(async () => {
-              await request('sms/resolve', 'POST', { id: alert.id, choice })
-              await status.refetch()
-              await client.invalidateQueries({ queryKey: ['ledger'] })
-            })} />
+          {[
+            ...alert.candidates.map((c) => ({ choice: c.id, label: paymentLabel(c) })),
+            { choice: 'new', label: 'Keep separate' },
+          ].map(({ choice, label }) => (
+            <Link
+              key={choice}
+              label={label}
+              action={() =>
+                run(async () => {
+                  await request('sms/resolve', 'POST', { id: alert.id, choice })
+                  await status.refetch()
+                  await client.invalidateQueries({ queryKey: ['ledger'] })
+                })
+              }
+            />
           ))}
         </View>
       ))}
@@ -285,7 +310,7 @@ export function SmsSync({ profile }: { profile: Profile }) {
           />
           <View style={[s.between, { marginVertical: 14 }]}>
             <T style={[s.sub, { flex: 1 }]}>
-              Sync matching alerts with Sarvam when you open Valam after your daily review time.
+              Sync recent bank payments when you open Valam after your daily review time.
             </T>
             <Switch
               value={daily}
@@ -328,7 +353,8 @@ export function SmsSync({ profile }: { profile: Profile }) {
                     .split(/\n+/)
                     .map(async (line) => {
                       const match = line.trim().match(/^\[([^\]]+)\]\s*(.+)$/)
-                      if (!match) throw Error('Start each alert with its sender, e.g. [AD-CANBNK-S].')
+                      if (!match)
+                        throw Error('Start each alert with its sender, e.g. [AD-CANBNK-S].')
                       return {
                         sender: match[1],
                         smsBody: match[2],
@@ -357,7 +383,9 @@ export function Statement({ done, profile }: Done & { profile: Profile }) {
     if (!data) {
       const result = await getDocumentAsync({
         type:
-          kind === 'CSV' ? ['text/csv', 'text/plain', 'application/vnd.ms-excel'] : 'application/pdf',
+          kind === 'CSV'
+            ? ['text/csv', 'text/plain', 'application/vnd.ms-excel']
+            : 'application/pdf',
       })
       if (result.canceled) return
       const file = result.assets[0]
@@ -400,13 +428,22 @@ export function Statement({ done, profile }: Done & { profile: Profile }) {
       {!!locked && (
         <>
           <Field label="PDF password" secureTextEntry value={password} onChangeText={unlock} />
-          {!pending && <Link label="Choose another PDF" action={() => {
-            setLocked('')
-            unlock('')
-          }} />}
+          {!pending && (
+            <Link
+              label="Choose another PDF"
+              action={() => {
+                setLocked('')
+                unlock('')
+              }}
+            />
+          )}
         </>
       )}
-      <Note value={error.includes('PDF password') && (!locked || !error.includes('Incorrect')) ? '' : error} />
+      <Note
+        value={
+          error.includes('PDF password') && (!locked || !error.includes('Incorrect')) ? '' : error
+        }
+      />
       <Button
         label={pending ? 'Importing…' : locked ? 'Unlock and import' : `Import ${kind}`}
         disabled={pending || (!!locked && !password)}
@@ -642,7 +679,10 @@ export function Activity({
             ))}
           </ScrollView>
           <View
-            style={[layout.row, { borderRadius: 28, padding: 6, gap: 6, backgroundColor: colors.muted }]}
+            style={[
+              layout.row,
+              { borderRadius: 28, padding: 6, gap: 6, backgroundColor: colors.muted },
+            ]}
           >
             <TextInput
               accessibilityLabel="Message"
@@ -650,7 +690,10 @@ export function Activity({
               onChangeText={set}
               placeholder="Message Valam AI"
               placeholderTextColor={colors.mutedForeground}
-              style={[layout.input, { flex: 1, minWidth: 0, color: colors.foreground, borderWidth: 0 }]}
+              style={[
+                layout.input,
+                { flex: 1, minWidth: 0, color: colors.foreground, borderWidth: 0 },
+              ]}
               onSubmitEditing={() => search(query)}
               returnKeyType="send"
             />
@@ -669,7 +712,9 @@ export function Activity({
               style={[layout.button, { backgroundColor: colors.primary }]}
               onPress={() => search(query)}
             >
-              <Label style={{ fontSize: 20, lineHeight: 24, color: colors.primaryForeground }}>↑</Label>
+              <Label style={{ fontSize: 20, lineHeight: 24, color: colors.primaryForeground }}>
+                ↑
+              </Label>
             </Pressable>
           </View>
         </View>
@@ -696,7 +741,11 @@ export function Activity({
         onChangeText={set}
         placeholder="Merchant, category or reference"
       />
-      <Choices items={['All', 'Cash', 'SMS', 'Statement', 'Verified']} value={filter} set={select} />
+      <Choices
+        items={['All', 'Cash', 'SMS', 'Statement', 'Verified']}
+        value={filter}
+        set={select}
+      />
       <Link
         label={expanded ? 'Hide filters' : 'Date, direction & account'}
         action={() => expand(!expanded)}

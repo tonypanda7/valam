@@ -76,6 +76,7 @@ export async function bankFormats(auth, memberId) {
   const { extractSms } = require('../apps/api/dist/sms/extract.js')
   const { syncSmsForUser, isSMS } = require('../apps/api/dist/sms/smsSyncService.js')
   const { bankFromSender } = require('../apps/api/dist/sms/banks.js')
+  const { smsUpload } = require('../apps/api/dist/sms/upload.js')
   const imports = new Imports()
   for (const [i, [bank, code, date, header, body]] of layouts.entries()) {
     const account = String(7101 + i)
@@ -142,15 +143,16 @@ export async function bankFormats(auth, memberId) {
         automatic: true,
         data: timed.map((l) => l.join(',')).join('\n'),
       })
-    const sync = () =>
-      syncSmsForUser(memberId, [
-        {
-          smsId: `format-${i}`,
-          sender,
-          smsBody: i === 1 ? body : body + ' 14:30:05',
-          timeStamp: Date.parse('2026-06-21T05:00:00Z'),
-        },
-      ])
+    const payload = smsUpload([
+      {
+        smsId: `9710${i}`,
+        sender,
+        smsBody: i === 1 ? body : body + ' 14:30:05',
+        timeStamp: Date.parse('2026-06-21T05:00:00Z'),
+      },
+    ])
+    assert.equal(payload.payments[0].amount, 25050, bank)
+    const sync = () => syncSmsForUser(memberId, payload.payments)
     if (i % 2) {
       assert.equal((await upload()).added, 2)
       assert.equal((await sync()).skipped, 1)
@@ -168,7 +170,7 @@ export async function bankFormats(auth, memberId) {
     const debit = rows.find((r) => r.paise < 0)
     assert.equal(debit.merchant, 'CAFE ABBR')
     assert.equal(debit.verified, true)
-    assert.equal(debit.smsId, `format-${i}`)
+    assert.equal(debit.smsId, `9710${i}`)
     assert.equal(debit.recordedAt.toISOString(), '2026-06-20T09:00:05.000Z')
   }
   console.log('PASS five public bank layouts: PDF, CSV, SMS, balances and timed reconciliation')
