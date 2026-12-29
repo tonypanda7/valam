@@ -2,7 +2,14 @@ import { LinearGradient } from 'expo-linear-gradient'
 import { Reveal } from '../../components/Motion'
 import { Textile } from '../../components/Art'
 import React, { useCallback, useContext, useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native'
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  ScrollView,
+  View,
+  useWindowDimensions,
+} from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { transactionAPI } from '../../services/api'
 import { useAuth } from '../../hooks/useauth'
@@ -26,28 +33,59 @@ import {
 } from '../../components/Design'
 import { Due } from '../../components/Due'
 
-function dayKey(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+// Match the ledger's IST calendar even when the phone is in another time zone.
+const istOffset = 19800000
+const dayMs = 86400000
+const ledgerDay = () => new Date(Date.now() + istOffset).toISOString().slice(0, 10)
+
+function useLedgerDay() {
+  const [today, setToday] = useState(ledgerDay)
+  useFocusEffect(
+    useCallback(() => {
+      let timer: ReturnType<typeof setTimeout>
+      function refresh() {
+        clearTimeout(timer)
+        setToday(ledgerDay())
+        timer = setTimeout(refresh, dayMs - ((Date.now() + istOffset) % dayMs))
+      }
+      refresh()
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') refresh()
+      })
+      return () => {
+        clearTimeout(timer)
+        subscription.remove()
+      }
+    }, []),
+  )
+  return today
+}
+
+function recentDays(today: string) {
+  const end = Date.parse(today)
+  return Array.from({ length: 7 }, (_, i) =>
+    new Date(end - (6 - i) * dayMs).toISOString().slice(0, 10),
+  )
 }
 
 function Week({
   rows,
-  today,
+  dates,
   selectedDay,
   onSelect,
 }: {
   rows: Entry[]
-  today: Date
+  dates: string[]
   selectedDay: string
   onSelect: (key: string) => void
 }) {
   const { colors, dark } = useTheme()
-  const todayIndex = (today.getDay() + 6) % 7
   const size = Math.max(24, Math.min(38, Math.floor((useWindowDimensions().width - 68) / 7) - 6))
-  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((name, index) => {
-    const date = new Date(today)
-    date.setDate(date.getDate() - todayIndex + index)
-    return { name, date, key: dayKey(date), current: todayIndex === index, amount: 0 }
+  const days = dates.map((key, index) => {
+    const date = new Date(key + 'T12:00:00')
+    const name =
+      index === dates.length - 1 ? 'Today' : date.toLocaleDateString('en-GB', { weekday: 'short' })
+    return { name, date, key, amount: 0 }
   })
   for (const row of rows) {
     const day = days.find((d) => d.key === row.day)
@@ -56,7 +94,7 @@ function Week({
   const max = Math.max(1, ...days.map((d) => d.amount))
   return (
     <View style={[layout.row, { gap: 4 }]}>
-      {days.map(({ name, date, key, current, amount }) => {
+      {days.map(({ name, date, key, amount }) => {
         const fraction = Math.max(0, amount / max)
         const picked = selectedDay === key
         return (
@@ -77,7 +115,7 @@ function Week({
                 ...(picked && { fontWeight: '600', color: colors.primary }),
               }}
             >
-              {current ? 'Today' : name}
+              {name}
             </Label>
             <View>
               {picked && (
@@ -156,12 +194,12 @@ export default function DashboardScreen({ navigation }: any) {
       }
     }, [revision]),
   )
-  const today = new Date()
+  const todayKey = useLedgerDay()
+  const today = new Date(todayKey + 'T12:00:00')
+  const dates = recentDays(todayKey)
   const [day, setDay] = useState<string>()
-  const monday = new Date(today)
-  monday.setDate(today.getDate() - ((today.getDay() + 6) % 7))
-  const selectedDay = day && day >= dayKey(monday) ? day : dayKey(today)
-  const isToday = selectedDay === dayKey(today)
+  const selectedDay = day && dates.includes(day) ? day : todayKey
+  const isToday = selectedDay === todayKey
   const date = new Date(selectedDay + 'T12:00:00')
   const names = user.name.trim().split(/\s+/)
   const initials = names
@@ -191,7 +229,7 @@ export default function DashboardScreen({ navigation }: any) {
   const account = accounts.find((a) => a.id === filter) ?? accounts[0]
   const all = account.id === 'all'
   const rows = all ? data.rows : data.rows.filter((r) => (r.account || 'cash') === account.id)
-  const month = new Date(Date.now() + 19800000).toISOString().slice(0, 7)
+  const month = todayKey.slice(0, 7)
   const spent = all
     ? data.spent
     : rows.reduce((sum, r) => sum + (r.day.startsWith(month) ? r.net : 0), 0)
@@ -199,6 +237,10 @@ export default function DashboardScreen({ navigation }: any) {
   const dues = data.plans
     .filter((p) => p.kind === 'Bill' && !p.completed)
     .sort((a, b) => a.due.localeCompare(b.due))
+  const goals = data.plans
+    .filter((p) => p.kind === 'Goal' && !p.completed && p.saved < p.amount)
+    .sort((a, b) => (a.due || '9999-12-31').localeCompare(b.due || '9999-12-31'))
+    .slice(0, 2)
   const payments = rows.filter((r) => r.day === selectedDay)
   const daily = payments.reduce((sum, r) => sum + r.net, 0)
   return (
@@ -290,7 +332,12 @@ export default function DashboardScreen({ navigation }: any) {
           <Label kind="small">{money(spent)} this month</Label>
         </Reveal>
       </View>
-      <Week rows={rows} today={today} selectedDay={selectedDay} onSelect={setDay} />
+      <Week
+        rows={rows}
+        dates={dates}
+        selectedDay={selectedDay}
+        onSelect={(key) => setDay(key === todayKey ? undefined : key)}
+      />
       <Grid>
         <Pressable
           accessibilityRole="button"
@@ -311,7 +358,9 @@ export default function DashboardScreen({ navigation }: any) {
             <Label kind="bold" style={{ fontSize: 24, lineHeight: 30, color: '#fff' }}>
               Add an entry
             </Label>
-            <Label style={{ fontSize: 13, lineHeight: 16, color: '#fff' }}>Cash, card or account</Label>
+            <Label style={{ fontSize: 13, lineHeight: 16, color: '#fff' }}>
+              Cash, card or account
+            </Label>
           </View>
           <Icon name="add" size={52} color="#fff" />
         </Pressable>
@@ -357,6 +406,51 @@ export default function DashboardScreen({ navigation }: any) {
             <Due key={d.id} {...d} date={new Date(d.due + 'T00:00:00')} />
           ))}
           {!dues.length && <Label>Nothing due</Label>}
+        </View>
+      </View>
+      <View style={layout.section}>
+        <View style={layout.row}>
+          <SectionTitle>Savings goals</SectionTitle>
+          <Action onPress={() => navigation.navigate('Goals')}>View all ›</Action>
+        </View>
+        <View style={[layout.card, { backgroundColor: colors.muted }]}>
+          {goals.map((goal) => (
+            <Pressable
+              key={goal.id}
+              accessibilityRole="button"
+              onPress={() => navigation.navigate('GoalDetail', { id: goal.id })}
+              style={[layout.row, { gap: 14 }]}
+            >
+              <View
+                style={[
+                  layout.center,
+                  { backgroundColor: YELLOW, borderRadius: 14, width: 52, height: 54 },
+                ]}
+              >
+                <Label kind="bold" style={{ color: BLUE }}>
+                  {Math.floor((goal.saved / goal.amount) * 100)}%
+                </Label>
+              </View>
+              <View style={[layout.col, { flex: 1 }]}>
+                <Label numberOfLines={1}>
+                  {goal.emoji ? `${goal.emoji} ` : ''}
+                  {goal.name}
+                </Label>
+                <Label kind="small">
+                  {money(goal.saved)} of {money(goal.amount)} saved
+                </Label>
+              </View>
+              <Label kind="heading" style={{ color: colors.primary }}>
+                ›
+              </Label>
+            </Pressable>
+          ))}
+          {!goals.length && (
+            <View style={layout.row}>
+              <Label>No active goals</Label>
+              <Action onPress={() => navigation.navigate('AddGoal')}>New goal ›</Action>
+            </View>
+          )}
         </View>
       </View>
       <TransactionDetailModal
