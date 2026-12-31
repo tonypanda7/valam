@@ -182,6 +182,18 @@ const inboxItem = (smsBody, sender = 'AD-AXISBK-T') => ({
   sender,
   smsBody,
 })
+const tmbAlert = 'Your A/c XX1234 debited INR 125.00 on 12/12/2026 12:30:00.'
+for (const sender of ['TMBANK', 'AD-TMBANK-S', 'VM-TMBANK-T', 'XX-TMBANK-X', 'q7-tmbank-9', 'Z1-TMBANK-G', 'AB-TMBANK-P']) {
+  const result = smsUpload([inboxItem(tmbAlert, sender)])
+  assert.equal(result?.payments[0].sender, 'TMBANK', sender)
+  assert.equal(result.payments[0].amount, 12500)
+  assert.equal(smsUpload([inboxItem(`${tmbAlert} OTP 123456`, sender)]), null)
+  assert.equal(smsUpload([inboxItem('Your available balance is INR 125.', sender)]), null)
+  assert.equal(smsUpload([inboxItem('Offer: INR 125 cashback when you spend.', sender)]), null)
+}
+for (const sender of ['A-TMBANK-X', 'ABC-TMBANK-X', 'AD-TMBANK-XX', 'AD-TMBANKFAKE-X', 'AD-AXISBK-X', 'AD-TMBANK-X-extra']) {
+  assert.equal(smsUpload([inboxItem(tmbAlert, sender)]), null, sender)
+}
 const privateMessages = [
   inboxItem(axis, '+919876543210'),
   inboxItem('I paid INR 250 to your account', 'Mom'),

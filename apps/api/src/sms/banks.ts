@@ -90,8 +90,11 @@ export function bankNameFor(value: string) {
 }
 
 export function senderCode(sender: string) {
-  const id = sender
-    .trim()
+  const header = sender.trim()
+  // TMB: variable two-character carrier and one-character suffix. Keep the
+  // whole header anchored and the bank identifier exact, as in BankAlertsModule.
+  if (/^[^\s-]{2}-TMBANK-[^\s-]$/iu.test(header)) return 'TMBANK'
+  const id = header
     .toUpperCase()
     .replace(/^[A-Z]{2}-/, '')
     .replace(/-[ST]$/, '')
